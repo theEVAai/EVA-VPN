@@ -291,6 +291,12 @@ try {
       // routes and priority restore without touching a developer's active VPN.
       await evaluate('window.eva.setSetting("mode", "tun")');
       await evaluate('window.eva.setSetting("vpnPriority", true)');
+      // Kill switch is on by default since 0.8.0, and its firewall blocks every
+      // program but the app's own core. The fixture plays a remote server yet
+      // runs on this VM: for portable the app's core is unpacked elsewhere, so
+      // the fixture's exit to the internet would be blocked — a remote server
+      // never is. Same conditions as before the default changed.
+      await evaluate('window.eva.setSetting("killSwitch", false)');
       const connected = await evaluate('window.eva.connect()');
       assert.equal(connected.ok, true, JSON.stringify(connected));
       const before = fixture.counts();
