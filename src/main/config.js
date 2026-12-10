@@ -7,10 +7,23 @@
 const path = require('path');
 const { MODULES } = require('./rules');
 const { t } = require('../renderer/i18n');
-const { orderedDomains, profileTag } = require('./domain-rules');
+const { orderedDomains, profileTag, isCidr } = require('./domain-rules');
 
 const TUN_IPV4 = '172.19.0.1/30';
 const TUN_IPV6 = 'fdfe:dcba:9876::1/126';
+
+/** Вход, через который приложение ходит в сеть мимо туннеля (см. buildConfig). */
+const DIRECT_INBOUND = 'direct-in';
+/**
+ * Порт этого входа. Приложение выбирает свободный при первом запуске ядра
+ * (core.js) — фиксированный мог оказаться занят, и тогда не поднялось бы
+ * всё ядро. Запасной вариант — следующий за портом прокси.
+ */
+function directPort(o) {
+  if (Number(o.directPort)) return Number(o.directPort);
+  const next = (Number(o.mixedPort) || 2080) + 1;
+  return next === Number(o.clashPort) ? next + 1 : next;
+}
 
 /** Профиль -> outbound sing-box */
 function buildOutbound(p, tag, connectTimeout = 30) {
@@ -19,6 +32,9 @@ function buildOutbound(p, tag, connectTimeout = 30) {
     const parsed = require('./parse').parseLink(p.link);
     if (parsed?.error) throw new Error(parsed.error);
     if (parsed) p = parsed;
+  }
+  if ((p.transport && p.transport.type === 'xhttp') || p.encryption) {
+    throw new Error(t('Этот ключ (XHTTP или VLESS Encryption) работает только с ядром Xray — выберите «Авто» или «Xray» в «Дополнительно»'));
   }
   const out = { type: p.type, tag };
   out.server = p.server;
@@ -58,7 +74,7 @@ function buildOutbound(p, tag, connectTimeout = 30) {
     if (p.tls.insecure) tls.insecure = true;
     if (p.tls.alpn && p.tls.alpn.length) tls.alpn = p.tls.alpn;
     if (p.tls.utls && p.tls.utls.enabled) {
-      tls.utls = { enabled: true, fingerprint: p.tls.utls.fingerprint || 'chrome' };
+      tls.utls = { enabled: true, fingerprint: p.tls.utls.fingerprint || 'firefox' };
     }
     if (p.tls.reality && p.tls.reality.enabled) {
       tls.reality = {
@@ -67,7 +83,7 @@ function buildOutbound(p, tag, connectTimeout = 30) {
         short_id: p.tls.reality.short_id || ''
       };
       // Reality всегда идёт с подделкой отпечатка TLS
-      if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'chrome' };
+      if (!tls.utls) tls.utls = { enabled: true, fingerprint: 'firefox' };
     }
     out.tls = tls;
   }
@@ -79,10 +95,11 @@ function buildOutbound(p, tag, connectTimeout = 30) {
 /**
  * @param {object} args
  * @param {object} args.profile   нормализованный профиль (см. parse.js)
- * @param {object[]} args.profiles сохранённые ключи для доменных маршрутов
+ * @param {object[]} args.profiles все сохранённые ключи: каждый становится
+ *                               выходом ядра, между ними переключает селектор
  * @param {'tun'|'proxy'} args.mode
  * @param {object} args.opts      настройки приложения
- * @param {object} args.paths     { srss, cache }
+ * @param {object} args.paths     { srss }
  */
 function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   const o = Object.assign(
@@ -141,10 +158,7 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
       independent_cache: true
     },
     inbounds: [],
-    outbounds: [
-      buildOutbound(profile, 'proxy', o.connectTimeout),
-      { type: 'direct', tag: 'direct' }
-    ],
+    outbounds: [{ type: 'direct', tag: 'direct' }],
     route: {
       rules: routeRules,
       rule_set: ruleSets,
@@ -155,14 +169,63 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
     experimental: {
       clash_api: {
         external_controller: '127.0.0.1:' + o.clashPort,
-        secret: o.clashSecret || ''
+        secret: o.clashSecret || '',
+        // Without this sing-box answers CORS with '*'. No web page has the
+        // API's own origin, so no page script can call it even before the
+        // secret is checked.
+        access_control_allow_origin: ['http://127.0.0.1:' + o.clashPort]
       }
     }
   };
 
-  if (paths && paths.cache) {
-    config.experimental.cache_file = { enabled: true, path: paths.cache, store_fakeip: false };
-  }
+  // --- Outbounds: every saved key lives in the same core ---
+  //
+  // A server switch used to restart the whole core: kill the process, wait
+  // for the TUN adapter to go away, create a new one, re-apply the firewall
+  // rules. Measured on real logs: 16 s median, 62 s worst case, and the
+  // killswitch kept every packet blocked the whole time, so every game and
+  // call dropped. Now each key is its own outbound and `proxy` is a selector
+  // over them: a switch is one Clash API call and the tunnel stays up.
+  //
+  // interrupt_exist_connections stays off: connections that are already
+  // open keep their path, so a running game is not kicked out. Only new
+  // connections go through the new server.
+  const keyTags = [];
+  // Ключи, которые ведёт Xray (xray.js): для sing-box это локальный SOCKS,
+  // поднятый ядром Xray на loopback. Порты раздаёт core.js.
+  const xrayPorts = o.xrayPorts || {};
+  const addKey = (p, required) => {
+    const tag = profileTag(p.id);
+    if (keyTags.includes(tag)) return tag;
+    try {
+      config.outbounds.push(
+        tag in xrayPorts
+          ? { type: 'socks', tag, server: '127.0.0.1', server_port: xrayPorts[tag], version: '5' }
+          : buildOutbound(p, tag, o.connectTimeout)
+      );
+    } catch (e) {
+      // A broken saved key must not take the working one down with it
+      if (required) throw e;
+      return null;
+    }
+    keyTags.push(tag);
+    return tag;
+  };
+  const activeTag = addKey(profile, true);
+  for (const p of profiles) addKey(p, false);
+  config.outbounds.unshift({
+    type: 'selector',
+    tag: 'proxy',
+    outbounds: keyTags,
+    default: activeTag,
+    interrupt_exist_connections: false
+  });
+
+  // No cache_file on purpose. All our rule sets are local, so the cache held
+  // nothing but the selector's last choice, and sing-box restores that choice
+  // over `default` (protocol/group/selector.go, Start). A key picked while
+  // disconnected would lose to the one from the previous session, and the
+  // first connections would leave through the wrong country.
 
   // --- Inbounds ---
   const listen = o.allowLan ? '0.0.0.0' : '127.0.0.1';
@@ -171,6 +234,18 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
     tag: 'mixed-in',
     listen,
     listen_port: o.mixedPort
+  });
+  // Служебный вход только для самого приложения: всё, что приходит сюда,
+  // уходит мимо туннеля. Нужен для загрузки подписок, когда VPN уже включён:
+  // часть серверов подписок рвёт соединение с адресов других наших серверов
+  // (85.198.101.201:2096 отвечал ECONNRESET через выход в Нидерландах), а
+  // обычный запрос приложения при поднятом TUN идёт как раз через туннель.
+  // Всегда на loopback, даже с «доступом из локальной сети».
+  config.inbounds.push({
+    type: 'mixed',
+    tag: DIRECT_INBOUND,
+    listen: '127.0.0.1',
+    listen_port: directPort(o)
   });
 
   if (mode === 'tun') {
@@ -192,6 +267,16 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   // никогда не срабатывает, запросы имён уходят в никуда и перестаёт
   // открываться всё. Проверено опытом: сужение разбора до TCP убивает DNS.
   routeRules.push({ action: 'sniff' });
+  routeRules.push({ inbound: [DIRECT_INBOUND], action: 'route', outbound: 'direct' });
+  // Ядро Xray само ходит к серверам ключей — его трафик мимо туннеля, иначе
+  // он вернулся бы в sing-box и по selector'у снова в Xray. Правило по полному
+  // пути (имя xray.exe мог бы носить и чужой процесс) и без учёта регистра —
+  // по той же причине, что и раздельное туннелирование ниже.
+  if (o.xrayExe && Object.keys(xrayPorts).length) {
+    const xrayPath = ['(?i)^' + String(o.xrayExe).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$'];
+    routeRules.push({ process_path_regex: xrayPath, action: 'route', outbound: 'direct' });
+    dnsRules.push({ process_path_regex: xrayPath.slice(), action: 'route', server: 'dns-direct' });
+  }
   // Перехват по порту — подстраховка на случай, если разбор не успел
   // определить протокол: DNS всегда ходит на 53.
   routeRules.push({ port: [53], action: 'hijack-dns' });
@@ -204,29 +289,35 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   const domainEntries = orderedDomains(o.domainRules);
   const availableProfiles = new Map(profiles.map((p) => [p.id, p]));
   availableProfiles.set(profile.id, profile);
-  const installed = new Set();
+  const installedDns = new Set();
   for (const { domain, target } of domainEntries) {
+    // Адрес сопоставляется по IP назначения; DNS-правило ему не нужно —
+    // имени, которое надо разрешать, у такого соединения нет
+    const ipRule = isCidr(domain);
+    const match = ipRule ? { ip_cidr: [domain] } : { domain_suffix: [domain] };
     let outbound = target.type === 'direct' ? 'direct' : 'proxy';
     let dnsServer = target.type === 'direct' ? 'dns-direct' : 'dns-remote';
     const chosen = target.type === 'profile' ? availableProfiles.get(target.profileId) : null;
-    if (target.type === 'block' || (target.type === 'profile' && !chosen)) {
-      // A deleted subscription/key must not silently fall back to another
-      // country or expose the connection directly.
-      routeRules.push({ domain_suffix: [domain], action: 'reject' });
-      dnsRules.push({ domain_suffix: [domain], action: 'predefined', rcode: 'NXDOMAIN' });
+    const chosenTag = chosen ? addKey(chosen, false) : null;
+    if (target.type === 'block' || (target.type === 'profile' && !chosenTag)) {
+      // A deleted (or unreadable) subscription/key must not silently fall
+      // back to another country or expose the connection directly.
+      routeRules.push({ ...match, action: 'reject' });
+      if (!ipRule) dnsRules.push({ domain_suffix: [domain], action: 'predefined', rcode: 'NXDOMAIN' });
       continue;
     }
-    if (chosen && chosen.id !== profile.id) {
-      outbound = profileTag(chosen.id);
-      dnsServer = 'dns-' + outbound;
-      if (!installed.has(outbound)) {
-        config.outbounds.push(buildOutbound(chosen, outbound, o.connectTimeout));
-        dnsServers.push({ ...dnsServers[0], tag: dnsServer, detour: outbound });
-        installed.add(outbound);
+    if (chosenTag) {
+      // Bound to one key, even when that key is the active one: `proxy` is a
+      // selector now and follows every server switch, this route must not.
+      outbound = chosenTag;
+      dnsServer = 'dns-' + chosenTag;
+      if (!installedDns.has(dnsServer)) {
+        dnsServers.push({ ...dnsServers[0], tag: dnsServer, detour: chosenTag });
+        installedDns.add(dnsServer);
       }
     }
-    routeRules.push({ domain_suffix: [domain], action: 'route', outbound });
-    dnsRules.push({ domain_suffix: [domain], action: 'route', server: dnsServer });
+    routeRules.push({ ...match, action: 'route', outbound });
+    if (!ipRule) dnsRules.push({ domain_suffix: [domain], action: 'route', server: dnsServer });
   }
   if (domainEntries.length) config.dns.reverse_mapping = true;
 
@@ -317,4 +408,4 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   return config;
 }
 
-module.exports = { buildConfig, buildOutbound, TUN_IPV4, TUN_IPV6 };
+module.exports = { buildConfig, buildOutbound, TUN_IPV4, TUN_IPV6, directPort, DIRECT_INBOUND };

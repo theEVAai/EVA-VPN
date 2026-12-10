@@ -143,7 +143,12 @@
         </button>
         <button class="row" data-open="panelAccount">
           <svg class="ricon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></svg>
-          <span class="rtext">Личный кабинет<em>vpn.theeva.ai</em></span>
+          <span class="rtext">Личный кабинет<em>panda.theeva.ai</em></span>
+          <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+        </button>
+        <button class="row" data-open="panelSupport">
+          <svg class="ricon" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>
+          <span class="rtext">Поддержка<em>чат с нами</em></span>
           <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
         </button>
         <button class="row" data-open="panelSplit">
@@ -199,7 +204,7 @@
       </div>
       <div class="pbody">
         <p class="hint">Вставьте ключ <code>vless://…</code> или ссылку на подписку <code>https://…</code>. Можно сразу несколько строк.</p>
-        <textarea id="addInput" spellcheck="false" placeholder="vless://uuid@server:443?security=reality&#10;https://vpn.theeva.ai/sub/xxxx"></textarea>
+        <textarea id="addInput" spellcheck="false" placeholder="vless://uuid@server:443?security=reality&#10;https://panda.theeva.ai/sub/xxxx"></textarea>
         <div class="btnrow">
           <button class="ghost" id="btnPaste">ИЗ БУФЕРА</button>
           <button class="primary" id="btnAdd">ДОБАВИТЬ</button>
@@ -260,6 +265,18 @@
         </div>
 
         <div class="group">
+          <div class="glabel">// 06 — ядро</div>
+          <label class="field"><span>Ядро подключения</span>
+            <select data-set="coreMode">
+              <option value="auto">Авто</option>
+              <option value="sing-box">sing-box</option>
+              <option value="xray">Xray</option>
+            </select>
+          </label>
+          <p class="note">Авто — sing-box, а ключи XHTTP и REALITY новых серверов — через Xray. Xray — все ключи, кроме Hysteria2, через Xray. sing-box — без второго ядра: ключи XHTTP не подключатся. Меняется после переподключения.</p>
+        </div>
+
+        <div class="group">
           <div class="glabel">// 04 — dns и сеть</div>
           <label class="field"><span>DNS через VPN</span><input type="text" data-set="dnsRemote" spellcheck="false" /></label>
           <label class="field"><span>Локальный DNS</span><input type="text" data-set="dnsDirect" spellcheck="false" /></label>
@@ -268,6 +285,14 @@
           <label class="sw"><span>Доступ из локальной сети</span><input type="checkbox" data-set="allowLan" /><i></i></label>
         </div>
       </div>
+    </section>
+
+    <section class="panel" id="panelSupport">
+      <div class="phead">
+        <button class="back" data-close aria-label="Назад"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+        <h2>ПОДДЕРЖКА</h2>
+      </div>
+      <div class="pbody" id="supportBox"></div>
     </section>
 
     <section class="panel" id="panelLogs">
@@ -300,7 +325,7 @@
         <div class="aname">VPN.<span class="blue">THEEVA</span>.AI</div>
         <div class="aver" id="aboutVer"></div>
         <p class="hint">Клиент VLESS / Reality на ядре sing-box. Открытый код, без телеметрии и без вмешательства в чужие подключения.</p>
-        <button class="ghost" data-link="https://vpn.theeva.ai">vpn.theeva.ai</button>
+        <button class="ghost" data-link="https://panda.theeva.ai/about">panda.theeva.ai</button>
         <button class="ghost" data-link="https://github.com/">Исходный код</button>
       </div>
     </section>

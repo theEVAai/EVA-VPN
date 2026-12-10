@@ -19,8 +19,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.8.1"
+    CURRENT_PROJECT_VERSION: "4"
     SWIFT_VERSION: "5.9"
     # Подпись: подставьте свою команду разработчика Apple.
     # Для IPA без подписи build.sh отключает code signing при сборке.

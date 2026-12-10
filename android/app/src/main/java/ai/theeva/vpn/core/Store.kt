@@ -25,10 +25,23 @@ class Store(context: Context) {
         private const val KEY_SPLIT_MODE = "splitMode"
         private const val KEY_SPLIT_APPS = "splitApps"
         private const val KEY_MTU = "mtu"
+        private const val KEY_CONNECT_TIMEOUT = "connectTimeout"
         private const val KEY_IPV6 = "ipv6"
         private const val KEY_DNS_REMOTE = "dnsRemote"
         private const val KEY_DNS_DIRECT = "dnsDirect"
-        private const val KEY_LANG = "lang"
+        private const val KEY_SESSION = "session"
+        private const val KEY_EMAIL = "email"
+        private const val KEY_ACCOUNT_SUB = "accountSub"
+        private const val KEY_ACCOUNT_ALL_EXITS = "accountAllExits"
+        private const val KEY_AUTO_UPDATE = "autoUpdate"
+        private const val KEY_AUTO_CONNECT = "autoConnect"
+        private const val KEY_ALWAYS_ON_OFFERED = "alwaysOnOffered"
+
+        /** DNS через туннель по умолчанию: поверх HTTPS, то есть по TCP. */
+        const val DNS_REMOTE_DEFAULT = "https://1.1.1.1/dns-query"
+
+        /** Источник ключа, выданного личным кабинетом. */
+        const val SOURCE_ACCOUNT = "account"
 
         const val SPLIT_OFF = "off"
         const val SPLIT_INCLUDE = "include"
@@ -76,6 +89,38 @@ class Store(context: Context) {
             if (activeId().isEmpty()) setActiveId(current.first().id)
         }
         return added
+    }
+
+    /**
+     * Заменяет все ключи одного источника на пришедшие.
+     *
+     * Так обновляется подписка и ключ из кабинета: сервер мог переехать,
+     * и старая запись после этого ведёт в никуда. Накапливать их нельзя —
+     * список за месяц превратится в свалку из мёртвых адресов.
+     */
+    fun replaceFromSource(source: String, incoming: List<Profile>): Int {
+        val active = activeProfile()
+        val previous = profiles()
+        val others = previous.filter { it.source != source }
+        val remaining = previous.filter { it.source == source }.toMutableList()
+        val fresh = incoming.map { p ->
+            val old = remaining.firstOrNull { it.link == p.link }
+                ?: remaining.firstOrNull { it.type == p.type && it.name == p.name && it.server == p.server && it.port == p.port }
+            if (old != null) remaining.remove(old)
+            p.copy(source = source, id = old?.id ?: p.id, color = old?.color ?: p.color)
+        }
+        val merged = others + fresh
+        saveProfiles(merged)
+
+        // если активным был ключ из этого источника — активным становится
+        // его замена, а не случайный сосед по списку
+        val keepActive = when {
+            active == null -> fresh.firstOrNull()?.id
+            active.source == source -> fresh.firstOrNull { it.id == active.id }?.id ?: fresh.firstOrNull()?.id
+            else -> active.id
+        }
+        keepActive?.let { setActiveId(it) }
+        return fresh.size
     }
 
     fun removeProfile(id: String) {
@@ -164,25 +209,102 @@ class Store(context: Context) {
     /* Прочие настройки                                                    */
     /* ------------------------------------------------------------------ */
 
-    fun mtu(): Int = prefs.getInt(KEY_MTU, 1400)
+    fun mtu(): Int = prefs.getInt(KEY_MTU, 9000)
+    fun connectTimeout(): Int = prefs.getInt(KEY_CONNECT_TIMEOUT, 30).coerceIn(5, 120)
+    fun setConnectTimeout(value: Int) =
+        prefs.edit().putInt(KEY_CONNECT_TIMEOUT, value.coerceIn(5, 120)).apply()
     fun setMtu(value: Int) = prefs.edit().putInt(KEY_MTU, value).apply()
 
-    fun ipv6(): Boolean = prefs.getBoolean(KEY_IPV6, true)
+    fun ipv6(): Boolean = prefs.getBoolean(KEY_IPV6, false)
     fun setIpv6(value: Boolean) = prefs.edit().putBoolean(KEY_IPV6, value).apply()
 
-    fun dnsRemote(): String = prefs.getString(KEY_DNS_REMOTE, "https://1.1.1.1/dns-query")!!
+    /**
+     * Имена решаем по HTTPS, а не по UDP.
+     *
+     * Обычный UDP-запрос уходит в прокси и зависит от того, переносит ли
+     * сервер UDP вообще. Если нет — не решается ни одно имя и всё «грузится
+     * вечно», хотя туннель поднят. DNS поверх HTTPS идёт по TCP и такой
+     * зависимости не имеет; на компьютере он работает давно.
+     */
+    fun dnsRemote(): String {
+        val stored = prefs.getString(KEY_DNS_REMOTE, null)
+        // Сборки 0.4.3–0.5.0 записывали сюда 8.8.8.8 при первом открытии
+        // настроек. Это значение и ломало имена — стираем его.
+        if (stored == null || stored == "8.8.8.8") return DNS_REMOTE_DEFAULT
+        return stored
+    }
     fun setDnsRemote(value: String) = prefs.edit().putString(KEY_DNS_REMOTE, value).apply()
 
-    fun dnsDirect(): String = prefs.getString(KEY_DNS_DIRECT, "1.1.1.1")!!
+    /** Российский резолвер: им решаются имена, уходящие мимо туннеля. */
+    fun dnsDirect(): String = prefs.getString(KEY_DNS_DIRECT, "77.88.8.8")!!
     fun setDnsDirect(value: String) = prefs.edit().putString(KEY_DNS_DIRECT, value).apply()
 
-    /** "auto" | "ru" | "en" */
-    fun language(): String = prefs.getString(KEY_LANG, "auto") ?: "auto"
-    fun setLanguage(value: String) = prefs.edit().putString(KEY_LANG, value).apply()
+    /** Проверять ли новые сборки при запуске. */
+    fun autoUpdate(): Boolean = prefs.getBoolean(KEY_AUTO_UPDATE, true)
+    fun setAutoUpdate(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_UPDATE, value).apply()
+
+    /**
+     * Подключаться при запуске приложения. Включено, как на компьютере
+     * (этап 4 «Панды»): человек открывает приложение, чтобы оказаться в
+     * туннеле, а не чтобы потом ещё и нажать на сердце.
+     */
+    fun autoConnect(): Boolean = prefs.getBoolean(KEY_AUTO_CONNECT, true)
+    fun setAutoConnect(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_CONNECT, value).apply()
+
+    /** Предложение включить «Постоянный VPN» показываем один раз, а не на каждом подключении. */
+    fun alwaysOnOffered(): Boolean = prefs.getBoolean(KEY_ALWAYS_ON_OFFERED, false)
+    fun setAlwaysOnOffered() = prefs.edit().putBoolean(KEY_ALWAYS_ON_OFFERED, true).apply()
+
+    /* ------------------------------------------------------------------ */
+    /* Личный кабинет                                                      */
+    /* ------------------------------------------------------------------ */
+
+    /**
+     * Сессионная кука сайта. Лежит рядом с ключами: песочница приложения
+     * закрыта от других программ, а отдельное шифрованное хранилище здесь
+     * защитило бы ровно от того же, от чего уже защищает система.
+     */
+    fun session(): String? = prefs.getString(KEY_SESSION, null)?.takeIf { it.isNotEmpty() }
+
+    fun setSession(value: String?) {
+        prefs.edit().putString(KEY_SESSION, value.orEmpty()).apply()
+    }
+
+    fun accountEmail(): String? = prefs.getString(KEY_EMAIL, null)?.takeIf { it.isNotEmpty() }
+
+    fun setAccountEmail(value: String?) {
+        prefs.edit().putString(KEY_EMAIL, value.orEmpty()).apply()
+    }
+
+    /**
+     * Постоянный адрес подписки аккаунта (stableUrl). Он не требует сессии:
+     * по нему ключи обновляются и после выхода из кабинета, и когда сессия
+     * истекла, — оплаченный доступ не должен зависеть от того, помнит ли
+     * человек пароль.
+     */
+    fun accountSubUrl(): String? = prefs.getString(KEY_ACCOUNT_SUB, null)?.takeIf { it.isNotEmpty() }
+
+    fun setAccountSubUrl(value: String?) {
+        prefs.edit().putString(KEY_ACCOUNT_SUB, value.orEmpty()).apply()
+    }
+
+    /** Было ли у аккаунта право на все страны при последнем чтении подписки; null — ещё не сверяли. */
+    fun accountAllExits(): Boolean? =
+        if (prefs.contains(KEY_ACCOUNT_ALL_EXITS)) prefs.getBoolean(KEY_ACCOUNT_ALL_EXITS, false) else null
+
+    fun setAccountAllExits(value: Boolean) {
+        prefs.edit().putBoolean(KEY_ACCOUNT_ALL_EXITS, value).apply()
+    }
+
+    fun signOut() {
+        prefs.edit().remove(KEY_SESSION).remove(KEY_EMAIL).apply()
+    }
 
     /** Всё, что влияет на конфигурацию ядра, одним объектом. */
-    fun configOptions(): ConfigBuilder.Options = ConfigBuilder.Options(
+    fun configOptions(logPath: String = ""): ConfigBuilder.Options = ConfigBuilder.Options(
+        logPath = logPath,
         mtu = mtu(),
+        connectTimeout = connectTimeout(),
         ipv6 = ipv6(),
         dnsRemote = dnsRemote(),
         dnsDirect = dnsDirect(),

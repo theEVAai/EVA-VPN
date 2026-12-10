@@ -1,6 +1,10 @@
 'use strict';
 /**
- * Клиент API vpn.theeva.ai: вход, кабинет, выдача ключа, смена сервера.
+ * Клиент API сайта: вход, кабинет, выдача ключа, смена сервера.
+ *
+ * Адрес — panda.theeva.ai (переезд с vpn.theeva.ai). Старый адрес продолжает
+ * отвечать на API, так что прежние версии приложения не ломаются; новые сразу
+ * ходят на новый.
  *
  * Сессия — та же кука `session`, что и у сайта. Хранится на диске в
  * зашифрованном виде (DPAPI через safeStorage), потому что это фактически
@@ -10,7 +14,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const BASE = 'https://vpn.theeva.ai';
+const BASE = 'https://panda.theeva.ai';
 const TIMEOUT = 20000;
 
 /** Коды ошибок бэкенда -> человеческий текст. */
@@ -149,6 +153,31 @@ class Site {
     return this.request('/api/me');
   }
 
+  /**
+   * Вход «через сайт» — для тех, у кого нет пароля (Telegram, Google).
+   * Сайт выдаёт код и адрес страницы подтверждения; человек подтверждает
+   * вход в браузере, а linkPoll, получив APPROVED, приносит ту же куку
+   * сессии, что и обычный вход (её ловит request()).
+   */
+  linkStart(device) {
+    return this.request('/api/app/link', { method: 'POST', body: { device, platform: 'PC' } });
+  }
+
+  async linkPoll(pollToken) {
+    const res = await this.request('/api/app/link/poll', { method: 'POST', body: { pollToken } });
+    if (res && res.status === 'APPROVED' && !this.cookie) throw new Error('Сайт не выдал сессию');
+    return (res && res.status) || 'EXPIRED';
+  }
+
+  /** Переписка с поддержкой — та же, что в кабинете на сайте (один тикет на человека). */
+  support() {
+    return this.request('/api/support');
+  }
+
+  supportSend(body) {
+    return this.request('/api/support', { method: 'POST', body: { body: String(body || '').slice(0, 2000) } });
+  }
+
   keys(platform = 'PC') {
     // создание клиента в панели и рестарт ядра на сервере занимают время
     return this.slow('/api/keys?platform=' + platform);
@@ -183,6 +212,10 @@ class Site {
   async dashboard(platform = 'PC') {
     const out = { authorized: true, errors: [] };
     out.me = await this.me();
+    // Новость и прогресс лояльности — украшение кабинета: их сбой не повод
+    // показывать ошибку вместо баланса
+    try { out.news = (await this.request('/api/announcements')).announcement || null; } catch { out.news = null; }
+    try { out.loyalty = await this.request('/api/loyalty/progress'); } catch { out.loyalty = null; }
 
     for (const [field, fn] of [['key', () => this.keys(platform)], ['servers', () => this.servers(platform)]]) {
       try {

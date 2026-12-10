@@ -946,3 +946,22 @@ textarea:focus { outline: none; border-color: var(--blue-2); }
 #startupError p { margin: 16px 0; line-height: 1.5; }
 #startupError pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
 #startupError button { display: block; margin-top: 16px; padding: 12px; width: 100%; }
+
+/* Код входа через сайт — человек сверяет его с кодом в браузере */
+.linkcode {
+  font-family: var(--mono, monospace);
+  font-size: 26px;
+  letter-spacing: 4px;
+  text-align: center;
+  padding: 10px 0 4px;
+  user-select: all;
+}
+
+/* поддержка */
+.suplist { display: flex; flex-direction: column; gap: 8px; padding: 6px 10px 10px; max-height: 340px; overflow-y: auto; }
+.supmsg { max-width: 85%; padding: 8px 10px; border: 1px solid var(--line); font-family: var(--mono); font-size: 11px; line-height: 1.55; }
+.supmsg span { display: block; font-size: 9px; color: var(--cream-dim); margin-bottom: 4px; }
+.supmsg p { margin: 0; white-space: pre-wrap; word-break: break-word; }
+.supmsg.mine { align-self: flex-end; }
+.supmsg.theirs { align-self: flex-start; }
+.field textarea { width: 100%; resize: vertical; font-family: var(--mono); font-size: 11px; background: transparent; color: inherit; border: 1px solid var(--line); padding: 6px; }

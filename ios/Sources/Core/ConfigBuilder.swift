@@ -6,8 +6,11 @@ import Foundation
 /// свою очередь, повторяет настольный генератор. Отличия от компьютера те же
 /// и по тем же причинам:
 ///
-/// 1. IPv6 не блокируется: у сотовых операторов сеть бывает только на нём,
-///    и запрет оставил бы телефон без интернета.
+/// 1. IPv6 внутри туннеля по умолчанию выключен (настройка «Разрешить
+///    IPv6»), как на Android с 0.7: у туннеля нет адреса IPv6, а DNS
+///    отвечает стратегией ipv4_only. Если у сервера по ключу нет выхода в
+///    IPv6, каждое такое соединение виснет до таймаута, а страница
+///    «грузится вечно» — на Android это измерено, а не предположено.
 /// 2. MTU 1400, а не 9000: в сотовой сети пакеты больше этого режутся.
 /// 3. Нет правил по имени программы.
 ///
@@ -24,8 +27,8 @@ enum ConfigBuilder {
     struct Options {
         var mtu: Int = 1400
         var connectTimeout: Int = 30
-        /// Разрешить IPv6 внутри туннеля. Выключать только осознанно.
-        var ipv6: Bool = true
+        /// Пускать ли IPv6 в туннель. По умолчанию нет — см. пункт 1 выше.
+        var ipv6: Bool = false
         var dnsRemote: String = "https://1.1.1.1/dns-query"
         var dnsDirect: String = "1.1.1.1"
         var logLevel: String = "warn"
@@ -81,7 +84,7 @@ enum ConfigBuilder {
             }
 
         default:
-            throw ParseError(message: "Неподдерживаемый тип ключа: \(p.type)")
+            throw ParseError(message: L10n.t("Неподдерживаемый тип ключа: \(p.type)", "Unsupported key type: \(p.type)"))
         }
 
         // hysteria2 без TLS не бывает: ядро откажется запускаться с
@@ -243,7 +246,7 @@ enum ConfigBuilder {
         if remote.hasPrefix("https://") {
             guard let url = URLComponents(string: remote), let host = url.host,
                   !host.isEmpty, url.user == nil, url.password == nil, url.fragment == nil else {
-                throw ParseError(message: "Укажите корректный HTTPS-адрес DNS.")
+                throw ParseError(message: L10n.t("Укажите корректный HTTPS-адрес DNS.", "Enter a valid HTTPS DNS address."))
             }
 
             var s: [String: JSONValue] = [

@@ -8,10 +8,35 @@ const MAX_RULES = 300;
 const MAX_DOMAINS = 1000;
 const TARGETS = new Set(['active', 'direct', 'block', 'profile']);
 
+/**
+ * IP-адрес или подсеть: «1.2.3.4», «1.2.3.0/24», «[2001:db8::1]».
+ *
+ * Нужны для серверов без домена — например, панели по голому адресу, до
+ * которой через туннель не достучаться, а напрямую можно. Домен для такого
+ * сервера не сработает: в соединении нет имени, ядро видит только адрес.
+ */
+function normalizeCidr(value) {
+  const m = /^\[?([0-9a-f:.]+)\]?(?:\/(\d{1,3}))?$/i.exec(value);
+  if (!m) return null;
+  const kind = isIP(m[1]);
+  if (!kind) return null;
+  const max = kind === 4 ? 32 : 128;
+  const bits = m[2] === undefined ? max : Number(m[2]);
+  if (bits > max) throw new Error('Маска подсети вне диапазона: ' + value);
+  return m[1].toLowerCase() + '/' + bits;
+}
+
+/** После нормализации у адреса всегда есть маска, у домена косой черты нет. */
+function isCidr(entry) {
+  return String(entry).includes('/');
+}
+
 /** Domain suffixes match a hostname and its subdomains, never a URL path. */
 function normalizeDomain(input) {
   let value = String(input || '').trim();
   if (!value || value.length > 4096) throw new Error('Укажите домен или HTTP(S)-ссылку.');
+  const cidr = normalizeCidr(value);
+  if (cidr) return cidr;
   if (/^https?:\/\//i.test(value)) {
     let url;
     try { url = new URL(value); } catch { throw new Error('Не удалось прочитать адрес сайта.'); }
@@ -26,6 +51,9 @@ function normalizeDomain(input) {
       value = url.hostname;
     } catch { throw new Error('Укажите домен, например example.com.'); }
   }
+  // Ссылка на сервер по голому адресу (https://1.2.3.4:port/...) — тоже адрес
+  const fromUrl = normalizeCidr(value);
+  if (fromUrl) return fromUrl;
   value = domainToASCII(value.toLowerCase().replace(/\.$/, ''));
   const labels = value.split('.');
   if (!value || value.length > 253 || isIP(value.replace(/^\[|\]$/g, '')) || labels.length < 2 ||
@@ -91,4 +119,4 @@ function orderedDomains(rules) {
     .sort((a, b) => b.domain.split('.').length - a.domain.split('.').length || b.domain.length - a.domain.length);
 }
 
-module.exports = { normalizeDomains, normalizeRule, validateRules, orderedDomains, profileTag };
+module.exports = { normalizeDomains, normalizeRule, validateRules, orderedDomains, profileTag, isCidr };

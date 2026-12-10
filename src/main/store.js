@@ -11,16 +11,20 @@ const DEFAULTS = {
   activeId: null,
   settings: {
     mode: 'tun',                 // tun | proxy
-    autoConnect: false,
-    autoStart: false,
+    // Панда: приложение «поставил и забыл» — само стартует с Windows и само
+    // подключается; защита от утечек и приоритет туннеля включены сразу
+    autoConnect: true,
+    autoStart: true,
     blockTrackers: true,
     ruDirect: true,
     kodikDirect: true,
     torrentDirect: false,
     trustedDirect: true,
-    killSwitch: false,
+    killSwitch: true,
     vpnPriority: true,
-    blockIpv6: true,
+    // IPv6 не режем: у части провайдеров без него ломаются сайты и игры,
+    // а утечку через v6 закрывает kill switch
+    blockIpv6: false,
     allowLan: false,
     bypassPrivate: true,
     splitMode: 'off',          // off | exclude | include
@@ -35,14 +39,18 @@ const DEFAULTS = {
     dnsDirect: '77.88.8.8',
     logLevel: 'info',
     language: 'auto',             // auto | ru | en
+    coreMode: 'auto',             // auto | sing-box | xray — см. xray.js
     minimizeToTray: true,
-    siteBase: ''            // пусто = https://vpn.theeva.ai
+    siteBase: ''            // пусто = https://panda.theeva.ai
   }
 };
 
 class Store {
   constructor(dir) {
     this.file = path.join(dir, 'settings.json');
+    // Первый запуск на этой машине: умолчания вроде автозапуска надо не
+    // сверить с системой, а применить к ней (main.js)
+    this.firstRun = !fs.existsSync(this.file);
     this.data = JSON.parse(JSON.stringify(DEFAULTS));
     this.load();
   }

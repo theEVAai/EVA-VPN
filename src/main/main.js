@@ -1,8 +1,9 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Tray, Menu, shell, clipboard, nativeImage, dialog, safeStorage } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, shell, clipboard, nativeImage, dialog, safeStorage, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 
 const { Core } = require('./core');
 const { Store } = require('./store');
@@ -28,6 +29,7 @@ process.on('uncaughtExceptionMonitor', (error) => logFile.write('[fatal] ' + (er
 
 const paths = {
   coreExe: path.join(RES, 'core', 'sing-box.exe'),
+  xrayExe: path.join(RES, 'core', 'xray.exe'),
   srss: path.join(RES, 'core', 'srss'),
   appExe: process.execPath,
   userData: app.getPath('userData'),
@@ -72,6 +74,10 @@ let pendingRestart = false;   // настройки, которые ждут п�
 let configurationRevision = 0;
 let connectionRequest = 0;
 let selfTestTimer = null;
+// Bumped on every in-place server switch. A self-test started before a
+// switch measures a mix of the old and the new server: it must neither
+// report nor act (e.g. lift the killswitch) once the server has changed.
+let switchGeneration = 0;
 let installingUpdate = false;
 const startHidden = process.argv.includes('--hidden');
 
@@ -284,6 +290,8 @@ async function doConnectInner(request = connectionRequest) {
   try {
     res = await core.start(profile, mode, coreSettings());
   } catch (e) {
+    if (request !== connectionRequest) return { ok: false, cancelled: true };
+    note(t('Не удалось подключиться: ') + e.message);
     return { ok: false, error: e.message };
   }
   if (request !== connectionRequest || !intended) return { ok: false, cancelled: true };
@@ -294,12 +302,17 @@ async function doConnectInner(request = connectionRequest) {
 
   pendingRestart = configurationRevision !== revision;
   const run = core.run;
-  const isCurrent = () => request === connectionRequest && intended && core.run === run && core.state === 'running';
+  const generation = switchGeneration;
+  // the tunnel this connect brought up is still the one running
+  const isRunCurrent = () => request === connectionRequest && intended && core.run === run && core.state === 'running';
+  // ...and still on the server it connected to (for the self-test)
+  const isCurrent = () => isRunCurrent() && generation === switchGeneration;
 
-  // Два туннеля одновременно — самая частая причина «сайты не открываются»
+  // Два туннеля одновременно — самая частая причина «сайты не открываются».
+  // Это про туннель, а не про сервер: смена сервера предупреждение не отменяет.
   if (mode === 'tun') {
     netfix.foreignTunnels().then((list) => {
-      if (!isCurrent()) return;
+      if (!isRunCurrent()) return;
       const rivals = list.filter((t) => t.defaultRoutes > 0 || t.dns);
       if (!rivals.length) return;
       const names = rivals.map((t) => t.name).join(', ');
@@ -318,41 +331,51 @@ async function doConnectInner(request = connectionRequest) {
   clearTimeout(selfTestTimer);
   selfTestTimer = setTimeout(async () => {
     try {
-    if (!isCurrent()) return;
-    const result = await core.selfTest();
-    if (!isCurrent()) return;
-    send('selftest', result);
-    if (result.ok) return;
+      if (!isCurrent()) return;
+      const result = await core.selfTest();
+      await reactToSelfTest(result, isCurrent, t('Туннель поднят, но трафик не проходит — смотрите журнал'));
+    } catch (e) { if (isCurrent()) note(t('Самопроверка не завершилась: ') + e.message); }
+  }, 2500);
 
-    // Туннель есть, ядро отвечает, а система наружу не ходит — значит наши же
-    // правила брандмауэра и режут. Защита не должна оставлять человека без сети:
-    // снимаем её сами и говорим об этом, вместо молчаливого «ЗАЩИЩЕНО».
-    if (result.viaCore && core.killSwitchOn) {
-      await serialize(t('проверка блокировки'), async () => {
+  return res;
+}
+
+/**
+ * What to do with a self-test result — after a connect and after an
+ * in-place server switch alike. Shared because a switch made within seconds
+ * of connecting invalidates the connect's test: if the recovery lived only
+ * there, a killswitch blocking all system traffic would never be lifted.
+ */
+async function reactToSelfTest(result, isCurrent, failText) {
+  if (!isCurrent()) return;
+  send('selftest', result);
+  if (result.ok) return;
+
+  // Туннель есть, ядро отвечает, а система наружу не ходит — значит наши же
+  // правила брандмауэра и режут. Защита не должна оставлять человека без сети:
+  // снимаем её сами и говорим об этом, вместо молчаливого «ЗАЩИЩЕНО».
+  if (result.viaCore && core.killSwitchOn) {
+    await serialize(t('проверка блокировки'), async () => {
       if (!isCurrent() || !core.killSwitchOn) return;
       note(t('Killswitch блокировал системный трафик — снимаю его'));
       await netfix.disableKillSwitch();
       core.killSwitchOn = false;
       send('state', snapshot());
-      });
-      if (!isCurrent()) return;
-      const again = await core.selfTest();
-      if (!isCurrent()) return;
-      send('selftest', again);
-      send('toast', {
-        text: again.ok
-          ? t('Killswitch блокировал трафик — снят, соединение работает')
-          : t('Трафик не проходит даже без killswitch — смотрите журнал'),
-        kind: 'err'
-      });
-      return;
-    }
+    });
+    if (!isCurrent()) return;
+    const again = await core.selfTest();
+    if (!isCurrent()) return;
+    send('selftest', again);
+    send('toast', {
+      text: again.ok
+        ? t('Killswitch блокировал трафик — снят, соединение работает')
+        : t('Трафик не проходит даже без killswitch — смотрите журнал'),
+      kind: 'err'
+    });
+    return;
+  }
 
-    send('toast', { text: t('Туннель поднят, но трафик не проходит — смотрите журнал'), kind: 'err' });
-    } catch (e) { if (isCurrent()) note(t('Самопроверка не завершилась: ') + e.message); }
-  }, 2500);
-
-  return res;
+  send('toast', { text: failText, kind: 'err' });
 }
 
 async function doDisconnectInner() {
@@ -409,6 +432,43 @@ function invalidateConnection() {
   selfTestTimer = null;
   if (core) core.cancelStart();
   return connectionRequest;
+}
+
+/**
+ * Server switch without a restart. Goes through the same queue as connect
+ * and disconnect: while the core is restarting or stopping there is nothing
+ * to switch, and the checks below see the state that is actually current.
+ */
+function switchServer(profile) {
+  const request = connectionRequest;
+  return serialize(t('смена сервера'), async () => {
+    if (request !== connectionRequest || !intended || quitting) return { ok: false, cancelled: true };
+    if (!core.canSwitchTo(profile, coreSettings())) {
+      return { ok: false, error: t('ключа нет в работающем ядре') };
+    }
+    const res = await core.switchTo(profile);
+    // A failed switch leaves the old server in place: a self-test already
+    // running for it stays valid, so the generation moves only on success
+    if (!res.ok) return res;
+    switchGeneration += 1;
+    const generation = switchGeneration;
+
+    // The same check as after a connect — does traffic actually go through
+    // the new server — with the same reaction, including lifting a
+    // killswitch that blocks system traffic.
+    clearTimeout(selfTestTimer);
+    const run = core.run;
+    const isCurrent = () => request === connectionRequest && generation === switchGeneration &&
+      intended && core.run === run && core.state === 'running';
+    selfTestTimer = setTimeout(async () => {
+      try {
+        if (!isCurrent()) return;
+        const result = await core.selfTest();
+        await reactToSelfTest(result, isCurrent, t('Новый сервер не пропускает трафик — смотрите журнал'));
+      } catch (e) { if (isCurrent()) note(t('Самопроверка не завершилась: ') + e.message); }
+    }, 1500);
+    return res;
+  });
 }
 
 function doConnect() {
@@ -473,16 +533,59 @@ function relaunchAsAdmin(connect = true) {
 /* Подписки                                                            */
 /* ------------------------------------------------------------------ */
 
-async function fetchSub(url) {
-  const res = await fetch(url, {
-    headers: { 'User-Agent': 'EVA VPN/' + app.getVersion() + ' sing-box' },
-    signal: AbortSignal.timeout(20000),
-    redirect: 'follow'
-  });
+const SUB_TIMEOUT_MS = 20000;
+
+/** Причина сетевого сбоя: «fetch failed» без неё ни о чём не говорит. */
+function fetchCause(e) {
+  const c = e && e.cause;
+  return (c && (c.code || c.message)) || (e && e.name === 'TimeoutError' ? 'таймаут' : (e && e.message) || String(e));
+}
+
+async function readSubResponse(res) {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const text = await res.text();
   const userinfo = parse.parseUserInfo(res.headers.get('subscription-userinfo'));
   return { text, userinfo };
+}
+
+let directSession = null;
+/**
+ * Сессия Electron, которая ходит через служебный вход ядра «мимо туннеля»
+ * (config.js, DIRECT_INBOUND). Порт выбирает ядро при запуске (core.directPort).
+ */
+async function directFetch(url, headers) {
+  if (!directSession) directSession = session.fromPartition('eva-direct');
+  await directSession.setProxy({ proxyRules: 'socks5://127.0.0.1:' + core.directPort });
+  const res = await directSession.fetch(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(SUB_TIMEOUT_MS) });
+  return readSubResponse(res);
+}
+
+/**
+ * Загрузка подписки. Без VPN — обычный запрос. С поднятым VPN он идёт через
+ * туннель, и часть серверов подписок такие соединения рвёт (сервер не
+ * принимает адреса других наших машин) — тогда повторяем напрямую, мимо
+ * туннеля. HTTP-ответ сервера (404, 403) повтором не лечится и сразу уходит
+ * человеку; повторяем только сетевые сбои.
+ */
+async function fetchSub(url) {
+  const headers = { 'User-Agent': 'EVA VPN/' + app.getVersion() + ' sing-box' };
+  const host = (() => { try { return new URL(url).host; } catch { return url; } })();
+  let res;
+  try {
+    res = await fetch(url, { headers, signal: AbortSignal.timeout(SUB_TIMEOUT_MS), redirect: 'follow' });
+  } catch (first) {
+    const viaTunnel = core.state === 'running' && core.directPort;
+    if (!viaTunnel) throw new Error(host + ': ' + fetchCause(first));
+    try {
+      const out = await directFetch(url, headers);
+      note('[sub] ' + host + ': через VPN не загрузилась (' + fetchCause(first) + '), напрямую — да');
+      return out;
+    } catch (second) {
+      if (/^HTTP \d+$/.test(second.message)) throw second;
+      throw new Error(host + ': через VPN — ' + fetchCause(first) + ', напрямую — ' + fetchCause(second));
+    }
+  }
+  return readSubResponse(res);
 }
 
 async function updateSub(sub) {
@@ -497,6 +600,29 @@ async function updateSub(sub) {
   return list.length;
 }
 
+/**
+ * Право на все страны (лояльность, Cosmos, спецтарифы) меняет состав
+ * подписки аккаунта: с ним в ней строка на каждую страну, без него — одна
+ * «VPN». Сайт выдаёт и убирает ключи сразу, а подписку приложение само
+ * перечитывает раз в 12 часов. Флаг из /api/me сверяем раз в час и при смене
+ * перечитываем подписку аккаунта сразу. Флаг хранится на самой подписке.
+ */
+async function syncAccountExits(me) {
+  const allExits = Boolean(me && me.plan && me.plan.manualServerAllowed);
+  let updated = 0;
+  for (const sub of store.data.subs.filter((s) => s.name === 'EVA' && s.allExits !== allExits)) {
+    await updateSub(sub);
+    sub.allExits = allExits;
+    store.save();
+    updated += 1;
+  }
+  if (updated) {
+    note('[site] право на все страны: ' + (allExits ? 'есть' : 'нет') + ' — подписка аккаунта обновлена');
+    updateTray();
+    send('state', snapshot());
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* Ключ из личного кабинета                                            */
 /* ------------------------------------------------------------------ */
@@ -505,8 +631,35 @@ async function updateSub(sub) {
  * Сайт выдаёт по одному ключу на платформу, поэтому в приложении он тоже
  * один: старый заменяется новым, но цвет и выбор пользователя сохраняются.
  */
-function importSiteKey(data) {
-  if (!data || !data.connectionUrl) return null;
+/**
+ * Ключ из кабинета. Сайт отдаёт постоянную подписку устройства (stableUrl):
+ * в ней все ключи человека — «Работа» (каскад), «Игры» (прямой) и резервы
+ * внизу. Берём её, а не одну ссылку: переключение между ключами тогда идёт
+ * внутри ядра без похода на сайт, а упавший сервер не оставляет без связи.
+ * Одна ссылка (connectionUrl) — запасной путь, если подписка не загрузилась.
+ */
+async function importSiteKey(data) {
+  if (!data) return null;
+  if (data.stableUrl) {
+    try {
+      const sub = store.addSub(data.stableUrl, 'EVA');
+      await updateSub(sub);
+      const fromSite = store.profiles.find((x) => x.source === 'site');
+      const active = store.activeProfile();
+      if (fromSite) store.replaceSubProfiles('site', []);
+      // Человек был на ключе из кабинета (или ни на каком) — ставим первый ключ
+      // подписки, это «Работа». Свой выбор из той же подписки не трогаем.
+      if (!active || (fromSite && active.id === fromSite.id) || !store.activeProfile()) {
+        const first = store.profiles.find((x) => x.source === sub.id);
+        if (first) store.setActive(first.id);
+      }
+      updateTray();
+      return store.activeProfile();
+    } catch (e) {
+      note('[site] подписка устройства не загрузилась (' + e.message + '), беру одиночный ключ');
+    }
+  }
+  if (!data.connectionUrl) return null;
   const profile = parse.parseLink(data.connectionUrl);
   if (!profile || profile.error) return null;
 
@@ -615,20 +768,67 @@ function registerIpc() {
     if (!profile) return Object.assign(snapshot(), { selectionError: t('Ключ не найден') });
     try { core.validate(profile, store.settings.mode, coreSettings()); }
     catch (e) { return Object.assign(snapshot(), { selectionError: e.message }); }
-    if (store.data.activeId === id && core.state === 'running' && core.profile && core.profile.id === id && !pendingRestart) return snapshot();
+    // Already on this key. Pending settings do not change that: they wait for
+    // the reapply button, a re-click is not a reason to drop every connection.
+    if (store.data.activeId === id && core.state === 'running' && core.profile && core.profile.id === id &&
+        (!pendingRestart || (core.mode === store.settings.mode && core.canSwitchTo(profile, coreSettings())))) {
+      return snapshot();
+    }
+
+    // First choice: switch inside the running core. One Clash API call; the
+    // tunnel, routes and firewall stay as they are and open connections keep
+    // going. Settings waiting for a reapply stay waiting, as before: a
+    // restart drops every connection, so it is never done behind the user's
+    // back. A key the running core does not have falls through to a restart.
+    // core.profile may still be the key a queued switch is leaving: clicking
+    // back to it is a switch too, not a restart (the PUT is idempotent)
+    if (core.profile && core.mode === store.settings.mode && core.canSwitchTo(profile, coreSettings())) {
+      store.setActive(id);
+      send('state', snapshot());
+      const switched = await switchServer(profile);
+      if (switched.ok || switched.cancelled) {
+        updateTray();
+        return snapshot();
+      }
+      note(t('Переключение без перезапуска не удалось (') + switched.error + t(') — перезапускаю ядро'));
+    }
+
     const reconnect = intended || core.state === 'running' || core.state === 'starting' || core.starting;
     store.setActive(id);
     configurationRevision += 1;
     send('state', snapshot());
     const result = reconnect ? await doConnect() : { ok: true };
+    // A start that fails while its config is checked keeps the old core
+    // running — the core rejected this key. Traffic still leaves through the
+    // old key, so that is the one the window and tray must show. (A start
+    // that fails later stops the old core, and the state is no longer
+    // 'running'.)
+    if (!result.ok && !result.cancelled && core.state === 'running' && core.profile &&
+        core.profile.id !== id && store.profiles.some((p) => p.id === core.profile.id)) {
+      store.setActive(core.profile.id);
+    }
     updateTray();
     return Object.assign(snapshot(), result.ok || result.cancelled ? {} : { selectionError: result.error });
   });
 
-  ipcMain.handle('keys:remove', (_e, id) => {
+  ipcMain.handle('keys:remove', async (_e, id) => {
+    const wasActive = store.data.activeId === id;
     store.removeProfile(id);
     markRoutingChanged();
     updateTray();
+    // The key we were on is gone: the window already shows the next one as
+    // active, while the core kept sending traffic through the deleted key
+    // until the next restart. Move the core over in place.
+    const next = store.activeProfile();
+    if (wasActive && next && core.mode === store.settings.mode && core.canSwitchTo(next, coreSettings())) {
+      const switched = await switchServer(next);
+      // Deleting a key is an explicit «not this one any more» (it may have
+      // leaked): unlike a plain switch, its open connections move as well
+      if (switched.ok) {
+        const closed = await core.closeConnectionsOfProfile(id);
+        if (closed) note(t('Удалённый ключ: его соединения переведены на ') + next.name + ' (' + closed + ')');
+      }
+    }
     return snapshot();
   });
 
@@ -720,7 +920,7 @@ function registerIpc() {
     const configKeys = [
       'blockIpv6', 'tunStack', 'allowLan', 'mixedPort', 'dnsRemote', 'dnsDirect', 'connectTimeout',
       'blockTrackers', 'ruDirect', 'kodikDirect', 'torrentDirect', 'trustedDirect',
-      'splitMode', 'splitApps'
+      'splitMode', 'splitApps', 'coreMode'
     ];
     if (configKeys.includes(key)) markRoutingChanged();
     return snapshot();
@@ -799,6 +999,59 @@ function registerIpc() {
     }
   });
 
+  // Вход через сайт: код показывается в окне, подтверждение — в браузере.
+  // Опрос живёт в главном процессе, чтобы закрытое окно не обрывало вход.
+  let linkJob = null;
+  const finishLink = (status, error) => {
+    if (linkJob) clearTimeout(linkJob.timer);
+    linkJob = null;
+    send('site-link', { status, error });
+    if (status === 'APPROVED') send('state', snapshot());
+  };
+  ipcMain.handle('site:linkStart', async () => {
+    if (linkJob) finishLink('CANCELLED');
+    let started;
+    try {
+      started = await site.linkStart(os.hostname());
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+    const job = { deadline: Date.now() + started.expiresInSec * 1000, timer: null };
+    linkJob = job;
+    const tick = async () => {
+      if (linkJob !== job) return;
+      if (Date.now() > job.deadline) return finishLink('EXPIRED');
+      let status;
+      try {
+        status = await site.linkPoll(started.pollToken);
+      } catch (e) {
+        // Сеть могла моргнуть — код ещё живой, пробуем дальше до его срока
+        status = 'PENDING';
+      }
+      if (linkJob !== job) return;
+      if (status === 'PENDING') job.timer = setTimeout(tick, 2500);
+      else finishLink(status);
+    };
+    job.timer = setTimeout(tick, 2500);
+    if (/^https:\/\//i.test(started.url)) shell.openExternal(started.url);
+    return { ok: true, code: started.code, url: started.url };
+  });
+  ipcMain.handle('site:linkCancel', () => {
+    if (linkJob) finishLink('CANCELLED');
+    return { ok: true };
+  });
+
+  ipcMain.handle('site:support', async (_e, text) => {
+    if (!site.authorized) return { ok: false, error: t('Не выполнен вход'), code: 'UNAUTHORIZED' };
+    try {
+      if (text) await site.supportSend(text);
+      return { ok: true, data: await site.support() };
+    } catch (e) {
+      if (e.code === 'UNAUTHORIZED') send('state', snapshot());
+      return { ok: false, error: e.message, code: e.code };
+    }
+  });
+
   ipcMain.handle('site:logout', async () => {
     await site.logout();
     send('state', snapshot());
@@ -809,6 +1062,8 @@ function registerIpc() {
     if (!site.authorized) return { ok: false, error: t('Не выполнен вход'), code: 'UNAUTHORIZED' };
     try {
       const data = await site.dashboard('PC');
+      // Кабинет только что прочитал /api/me — заодно сверяем право на все страны
+      syncAccountExits(data.me).catch(() => { /* подписка недоступна — сверим через час */ });
       return { ok: true, data };
     } catch (e) {
       if (e.code === 'UNAUTHORIZED') send('state', snapshot());
@@ -820,7 +1075,7 @@ function registerIpc() {
     if (!site.authorized) return { ok: false, error: t('Не выполнен вход') };
     try {
       const key = await site.keys('PC');
-      const profile = importSiteKey(key);
+      const profile = await importSiteKey(key);
       if (!profile) return { ok: false, error: t('Сайт не отдал ключ') };
       if (intended || core.state === 'running' || core.starting) await doConnect();
       return { ok: true, name: profile.name };
@@ -834,7 +1089,7 @@ function registerIpc() {
     try {
       await site.switchServer(choice, 'PC');
       const key = await site.keys('PC');
-      const profile = importSiteKey(key);
+      const profile = await importSiteKey(key);
       if (intended || core.state === 'running' || core.starting) await doConnect();
       return { ok: true, name: profile ? profile.name : '' };
     } catch (e) {
@@ -954,6 +1209,9 @@ if (!instanceLock) {
       if (justUpdated && store.settings.autoStart && !real) {
         await autostart.enable(adminRights);
         note(t('Автозапуск восстановлен после обновления'));
+      } else if (store.firstRun && store.settings.autoStart && !real) {
+        await autostart.enable(adminRights);
+        note(t('Автозапуск включён при первом запуске'));
       } else if (real !== store.settings.autoStart) {
         store.setSetting('autoStart', real);
       }
@@ -993,6 +1251,15 @@ if (!instanceLock) {
     };
     setTimeout(refreshStale, 5000);
     setInterval(refreshStale, HALF_DAY);
+
+    // Право на все страны — раз в час (см. syncAccountExits)
+    const HOUR = 3600 * 1000;
+    const checkExits = async () => {
+      if (!site.authorized) return;
+      try { await syncAccountExits(await site.me()); } catch { /* сайт недоступен — сверим позже */ }
+    };
+    setTimeout(checkExits, 15000);
+    setInterval(checkExits, HOUR);
   }).catch((error) => {
     logFile.write('[fatal] startup: ' + (error.stack || error.message));
     dialog.showErrorBox('EVA VPN', t('Не удалось запустить приложение') + '\n' + error.message);

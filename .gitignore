@@ -14,6 +14,11 @@ android/.gradle/
 android/build/
 android/app/build/
 android/local.properties
+# Ключ подписи: потеря означает, что обновления больше не встанут поверх
+*.jks
+*.keystore
+# готовые сборки для раздачи
+dist-apk/
 
 # iOS: вывод сборки и собранная библиотека ядра
 ios/build/

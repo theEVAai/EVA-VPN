@@ -9,10 +9,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 
@@ -30,34 +28,6 @@ object Ui {
     fun dp(ctx: Context, value: Int): Int =
         (value * ctx.resources.displayMetrics.density).toInt()
 
-    /** Корневой столбец экрана с отступами и прокруткой. */
-    fun screen(ctx: Context): Pair<ScrollView, LinearLayout> {
-        val scroll = ScrollView(ctx)
-        scroll.setBackgroundColor(color(ctx, R.color.black))
-        scroll.isFillViewport = true
-
-        val column = LinearLayout(ctx)
-        column.orientation = LinearLayout.VERTICAL
-        column.setPadding(dp(ctx, 18), dp(ctx, 18), dp(ctx, 18), dp(ctx, 24))
-        scroll.addView(
-            column,
-            ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            )
-        )
-        return scroll to column
-    }
-
-    /** Заголовок экрана. */
-    fun title(ctx: Context, text: String): TextView = TextView(ctx).apply {
-        this.text = text
-        setTextColor(color(ctx, R.color.cream))
-        textSize = 17f
-        typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-        setPadding(0, 0, 0, dp(ctx, 14))
-    }
-
     /** Подпись раздела в духе «// что режем». */
     fun label(ctx: Context, text: String): TextView = TextView(ctx).apply {
         this.text = text
@@ -74,12 +44,6 @@ object Ui {
         textSize = 12f
         setLineSpacing(dp(ctx, 3).toFloat(), 1f)
         setPadding(0, dp(ctx, 2), 0, dp(ctx, 10))
-    }
-
-    fun body(ctx: Context, text: String): TextView = TextView(ctx).apply {
-        this.text = text
-        setTextColor(color(ctx, R.color.cream))
-        textSize = 14f
     }
 
     /** Рамка-карточка, в которую складываются строки списка. */
@@ -125,13 +89,6 @@ object Ui {
         }
     }
 
-    fun check(ctx: Context, text: String, checked: Boolean): CheckBox = CheckBox(ctx).apply {
-        this.text = text
-        isChecked = checked
-        setTextColor(color(ctx, R.color.cream))
-        textSize = 14f
-    }
-
     /** Строка списка: заголовок, пояснение и произвольная кнопка справа. */
     fun row(
         ctx: Context,
@@ -168,6 +125,43 @@ object Ui {
         )
         right?.let { row.addView(it) }
         return row
+    }
+
+    /** Строка перехода в раздел: то же, что row, плюс стрелка и нажатие. */
+    fun navRow(
+        ctx: Context,
+        title: String,
+        hintText: String?,
+        onClick: () -> Unit
+    ): LinearLayout {
+        val arrow = TextView(ctx).apply {
+            text = "›"
+            textSize = 22f
+            setTextColor(color(ctx, R.color.cream_dim))
+            setPadding(dp(ctx, 8), 0, 0, 0)
+        }
+        return row(ctx, title, hintText, arrow).apply {
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /** Строка с тумблером. */
+    fun toggleRow(
+        ctx: Context,
+        title: String,
+        hintText: String?,
+        checked: Boolean,
+        listener: (Boolean) -> Unit
+    ): LinearLayout {
+        val toggle = PillToggle(ctx)
+        toggle.setOn(checked)
+        toggle.onChange(listener)
+        return row(ctx, title, hintText, toggle).apply {
+            // по строке тоже можно попасть: целиться в тумблер пальцем неудобно
+            isClickable = true
+            setOnClickListener { toggle.performClick() }
+        }
     }
 
     /** Тонкая черта между строками. */

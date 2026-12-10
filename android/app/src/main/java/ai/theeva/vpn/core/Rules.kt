@@ -40,13 +40,21 @@ enum class PatternKind {
     PORT
 }
 
-/** Разобранный ввод: вид правила и объяснение обычными словами. */
+/**
+ * Как понят ввод — для объяснения человеку. Отдельно от PatternKind:
+ * одно и то же правило ip_cidr объясняется по-разному для одного адреса
+ * и для диапазона. Слова подставляет экран, из строковых ресурсов.
+ */
+enum class Meaning { EMPTY, DOMAIN, PORT, IPV4_ONE, IPV4_RANGE, IPV6, KEYWORD }
+
+/** Разобранный ввод: вид правила и что показать человеку под полем ввода. */
 data class Understood(
     val kind: PatternKind,
     /** Значение, очищенное от лишнего: схемы, пути, звёздочки. */
     val value: String,
-    /** Что приложение поняло — показывается человеку под полем ввода. */
-    val explanation: String
+    val meaning: Meaning,
+    /** То, что человек ввёл, в очищенном виде — подставляется в объяснение. */
+    val shown: String
 )
 
 /** Правило, заведённое человеком. */
@@ -62,17 +70,17 @@ object Patterns {
     private val IPV6_CIDR = Regex("""^[0-9a-fA-F:]+(/\d{1,3})?$""")
     private val PORT_ONLY = Regex("""^\d{1,5}$""")
 
+    /** Похоже на диапазон адресов: тогда «/24» — это маска, а не путь. */
+    private fun looksLikeCidr(s: String): Boolean =
+        IPV4_CIDR.matches(s) || (s.contains(':') && IPV6_CIDR.matches(s))
+
     /**
-     * Понимает, что человек ввёл, и объясняет это словами.
+     * Понимает, что человек ввёл.
      *
      * Принимает и полную ссылку, и домен, и адрес, и порт — из ссылки
      * берётся только имя узла: человек копирует из адресной строки браузера
      * вместе с https:// и хвостом, и это нормально.
      */
-    /** Похоже на диапазон адресов: тогда «/24» — это маска, а не путь. */
-    private fun looksLikeCidr(s: String): Boolean =
-        IPV4_CIDR.matches(s) || (s.contains(':') && IPV6_CIDR.matches(s))
-
     fun understand(raw: String): Understood {
         var s = raw.trim().lowercase()
 
@@ -99,75 +107,49 @@ object Patterns {
         s = s.removePrefix("*.").removePrefix(".").trim()
 
         if (explicitDomain && s.isNotEmpty() && !looksLikeCidr(s)) {
-            return Understood(
-                PatternKind.DOMAIN_SUFFIX, s,
-                "Домен $s и все его поддомены"
-            )
+            return Understood(PatternKind.DOMAIN_SUFFIX, s, Meaning.DOMAIN, s)
         }
 
         return when {
             s.isEmpty() ->
-                Understood(PatternKind.DOMAIN_SUFFIX, "", "Пусто — введите адрес")
+                Understood(PatternKind.DOMAIN_SUFFIX, "", Meaning.EMPTY, "")
 
             PORT_ONLY.matches(s) && s.toIntOrNull()?.let { it in 1..65535 } == true ->
-                Understood(
-                    PatternKind.PORT, s,
-                    "Всё, что идёт на порт $s, независимо от адреса"
-                )
+                Understood(PatternKind.PORT, s, Meaning.PORT, s)
 
-            IPV4_CIDR.matches(s) -> {
-                val withMask = if (s.contains('/')) s else "$s/32"
-                val human = if (s.contains('/')) "Диапазон адресов $s" else "Один адрес $s"
-                Understood(PatternKind.IP_CIDR, withMask, human)
-            }
+            IPV4_CIDR.matches(s) ->
+                if (s.contains('/')) Understood(PatternKind.IP_CIDR, s, Meaning.IPV4_RANGE, s)
+                else Understood(PatternKind.IP_CIDR, "$s/32", Meaning.IPV4_ONE, s)
 
             s.contains(':') && IPV6_CIDR.matches(s) -> {
                 val withMask = if (s.contains('/')) s else "$s/128"
-                Understood(PatternKind.IP_CIDR, withMask, "Адрес IPv6 $s")
+                Understood(PatternKind.IP_CIDR, withMask, Meaning.IPV6, s)
             }
 
             s.contains('.') ->
-                Understood(
-                    PatternKind.DOMAIN_SUFFIX, s,
-                    "Домен $s и все его поддомены"
-                )
+                Understood(PatternKind.DOMAIN_SUFFIX, s, Meaning.DOMAIN, s)
 
             else ->
-                Understood(
-                    PatternKind.DOMAIN_KEYWORD, s,
-                    "Любой адрес, в котором встречается «$s»"
-                )
+                Understood(PatternKind.DOMAIN_KEYWORD, s, Meaning.KEYWORD, s)
         }
-    }
-
-    /** Человеческое название действия — для списка правил. */
-    fun actionTitle(action: RuleAction): String = when (action) {
-        RuleAction.PROXY -> "Через VPN"
-        RuleAction.DIRECT -> "Мимо VPN"
-        RuleAction.REJECT -> "Заблокировать"
-    }
-
-    /** Пояснение к действию — одной строкой, без терминов. */
-    fun actionHint(action: RuleAction): String = when (action) {
-        RuleAction.PROXY -> "Идёт через туннель, как всё остальное"
-        RuleAction.DIRECT -> "Идёт напрямую через оператора, ваш настоящий адрес"
-        RuleAction.REJECT -> "Не открывается вообще: соединение обрывается"
     }
 }
 
-/** Готовый набор правил, включаемый тумблером. */
+/**
+ * Готовый набор правил, включаемый тумблером. Название и пояснение
+ * берутся из строковых ресурсов по ключу (RulesActivity): здесь только то,
+ * что попадает в конфигурацию.
+ */
 data class RuleModule(
     val key: String,
-    val title: String,
-    val hint: String,
     val action: RuleAction,
     val suffixes: List<String> = emptyList(),
     val domains: List<String> = emptyList(),
     /** Распознавание по содержимому пакетов: сейчас только bittorrent. */
     val protocols: List<String> = emptyList(),
     val defaultOn: Boolean,
-    /** Пометка вроде «обязательно включить». */
-    val badge: String? = null
+    /** Без него ломается что-то важное — в списке помечается «обязательно включить». */
+    val required: Boolean = false
 )
 
 object RuleModules {
@@ -175,16 +157,12 @@ object RuleModules {
     val ALL: List<RuleModule> = listOf(
         RuleModule(
             key = "blockTrackers",
-            title = "Трекеры и метрики",
-            hint = "Яндекс.Метрика, Google Analytics, Meta Pixel и ещё три десятка счётчиков",
             action = RuleAction.REJECT,
             domains = RuleLists.TRACKERS,
             defaultOn = true
         ),
         RuleModule(
             key = "ruDirect",
-            title = "Российские сайты мимо VPN",
-            hint = ".ru, .su, .рф, банки, госуслуги, маркетплейсы — быстрее и без блокировок за иностранный адрес",
             action = RuleAction.DIRECT,
             suffixes = RuleLists.RU_SUFFIX,
             domains = RuleLists.RU_DIRECT,
@@ -192,30 +170,22 @@ object RuleModules {
         ),
         RuleModule(
             key = "kodikDirect",
-            title = "Починить Kodik",
-            hint = "Плеер аниме и фильмов не отдаёт видео через прокси — пускаем напрямую",
             action = RuleAction.DIRECT,
             domains = RuleLists.KODIK,
             defaultOn = true
         ),
         RuleModule(
             key = "torrentDirect",
-            title = "Торренты мимо VPN",
-            hint = "Раздача и закачка идут напрямую. Разгружает туннель, но ваш настоящий адрес виден участникам раздачи",
             action = RuleAction.DIRECT,
             protocols = listOf("bittorrent"),
             defaultOn = false
         ),
         RuleModule(
             key = "appleDirect",
-            title = "App Store мимо VPN",
-            hint = "Apple обрывает загрузки через прокси: магазин виснет на «Ожидание», обновления не докачиваются",
             action = RuleAction.DIRECT,
             domains = RuleLists.APPLE,
             defaultOn = true,
-            badge = "обязательно включить"
+            required = true
         )
     )
-
-    fun byKey(key: String): RuleModule? = ALL.firstOrNull { it.key == key }
 }

@@ -24,6 +24,9 @@ contextBridge.exposeInMainWorld('eva', {
   siteRefresh: () => ipcRenderer.invoke('site:refresh'),
   siteImport: () => ipcRenderer.invoke('site:import'),
   siteSwitch: (choice) => ipcRenderer.invoke('site:switch', choice),
+  siteLinkStart: () => ipcRenderer.invoke('site:linkStart'),
+  siteSupport: (text) => ipcRenderer.invoke('site:support', text),
+  siteLinkCancel: () => ipcRenderer.invoke('site:linkCancel'),
 
   setSetting: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   repairNetwork: (deep) => ipcRenderer.invoke('net:repair', deep),
@@ -56,7 +59,7 @@ contextBridge.exposeInMainWorld('eva', {
   quit: () => ipcRenderer.invoke('app:quit'),
 
   on: (channel, cb) => {
-    const allowed = ['state', 'stats', 'log', 'toast', 'ping', 'selftest', 'update'];
+    const allowed = ['state', 'stats', 'log', 'toast', 'ping', 'selftest', 'update', 'site-link'];
     if (!allowed.includes(channel)) return () => {};
     const listener = (_e, payload) => cb(payload);
     ipcRenderer.on(channel, listener);

@@ -30,14 +30,10 @@ struct RulesView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("ПРАВИЛА")
-                        .font(.system(size: 17, weight: .bold, design: .monospaced))
-                        .foregroundColor(Eva.cream)
+                    EvaTitle(L10n.t("ПРАВИЛА", "RULES"))
 
                     /* ---------------- готовые наборы ---------------- */
-                    Text("// готовые наборы")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Eva.creamDim)
+                    EvaSection(L10n.t("готовые наборы", "presets"))
 
                     VStack(spacing: 0) {
                         ForEach(Array(RuleModules.all.enumerated()), id: \.element.id) { index, module in
@@ -49,16 +45,14 @@ struct RulesView: View {
                     .overlay(Rectangle().stroke(Eva.line, lineWidth: 1))
 
                     /* ---------------- свои правила ---------------- */
-                    Text("// свои правила")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Eva.creamDim)
-                        .padding(.top, 6)
+                    EvaSection(L10n.t("свои правила", "your rules"))
 
-                    Text("Введите адрес — приложение само поймёт, что это, и напишет ниже, как оно его поняло.")
+                    Text(L10n.t("Введите адрес — приложение само поймёт, что это, и напишет ниже, как оно его поняло.",
+                                "Enter an address — the app works out what it is and shows below how it understood it."))
                         .font(.system(size: 12))
                         .foregroundColor(Eva.creamDim)
 
-                    TextField("Адрес, домен или порт", text: $input)
+                    TextField(L10n.t("Адрес, домен или порт", "Address, domain or port"), text: $input)
                         .font(.system(size: 13, design: .monospaced))
                         .foregroundColor(Eva.cream)
                         .textInputAutocapitalization(.never)
@@ -82,7 +76,7 @@ struct RulesView: View {
 
                     VStack(spacing: 0) {
                         if rules.isEmpty {
-                            plainRow("Своих правил пока нет", nil, nil)
+                            plainRow(L10n.t("Своих правил пока нет", "No rules of your own yet"), nil, nil)
                         } else {
                             ForEach(Array(rules.enumerated()), id: \.element.id) { index, rule in
                                 if index > 0 { Divider().background(Eva.line) }

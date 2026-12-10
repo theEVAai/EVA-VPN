@@ -509,8 +509,23 @@ function renderBlocks(s) {
 let siteData = null;
 let siteBusy = false;
 let needCode = false;
+// Код входа через сайт, пока человек подтверждает его в браузере
+let linkCode = null;
+
+function accountLinkHtml() {
+  return `
+    <div class="group">
+      <div class="glabel">${t('// вход через сайт')}</div>
+      <p class="note">${t('В браузере открылась страница входа. Войдите на сайте как обычно и подтвердите устройство — код там должен совпасть с этим:')}</p>
+      <div class="linkcode">${esc(linkCode)}</div>
+      <div class="btnrow" style="padding:8px 10px 10px">
+        <button class="ghost" id="siteLinkCancelBtn">${t('ОТМЕНА')}</button>
+      </div>
+    </div>`;
+}
 
 function accountLoginHtml(error) {
+  if (linkCode) return accountLinkHtml();
   return `
     <div class="group">
       <div class="glabel">${t('// вход в кабинет')}</div>
@@ -519,11 +534,15 @@ function accountLoginHtml(error) {
       ${needCode ? t('<label class="field"><span>Код 2FA</span><input type="text" id="siteCode" inputmode="numeric" autocomplete="off" /></label>') : ''}
       ${error ? `<p class="note" style="color:var(--danger)">${esc(error)}</p>` : ''}
       <div class="btnrow" style="padding:8px 10px 10px">
-        <button class="ghost" data-link="https://vpn.theeva.ai/login">${t('РЕГИСТРАЦИЯ')}</button>
+        <button class="ghost" data-link="https://panda.theeva.ai/login">${t('РЕГИСТРАЦИЯ')}</button>
         <button class="primary" id="siteLoginBtn">${t('ВОЙТИ')}</button>
       </div>
+      <div class="btnrow" style="padding:0 10px 10px">
+        <button class="ghost" id="siteLinkBtn">${t('ВОЙТИ ЧЕРЕЗ САЙТ')}</button>
+      </div>
     </div>
-    <p class="hint">${t('Вход тот же, что на сайте. После входа ключ выдаётся прямо здесь — копировать ссылку вручную больше не нужно.')}</p>`;
+    <p class="hint">${t('Вход тот же, что на сайте. После входа ключ выдаётся прямо здесь — копировать ссылку вручную больше не нужно.')}</p>
+    <p class="hint">${t('Входите через Telegram? Нажмите «Войти через сайт»: подтвердите вход в браузере, и приложение войдёт само.')}</p>`;
 }
 
 const POOL_NAMES = {
@@ -596,7 +615,25 @@ function accountDashHtml(d) {
     }
   }
 
+  // Лояльность: удвоенные дни. Показываем и действующую, и путь к ней —
+  // это главный повод позвать друзей, а сайт человек открывает редко
+  const loy = d.loyalty;
+  if (me.isLoyal || (loy && loy.discountActive)) {
+    rows.push(t('<div class="accrow"><span>Лояльность</span><b>активна · дни идут вдвое медленнее</b></div>'));
+  } else if (loy && loy.required) {
+    rows.push(
+      t('<div class="accrow"><span>Лояльность</span><b>') + (loy.signupsAfterMe || 0) + ' / ' + loy.required +
+      t(' друзей</b></div>')
+    );
+  }
+
+  const news = d.news
+    ? `<div class="group"><div class="glabel">${t('// новости')}</div><div class="acccard">` +
+      `<div class="accrow"><b>${esc(d.news.title)}</b></div><p class="note">${esc(d.news.body)}</p></div></div>`
+    : '';
+
   return `
+    ${news}
     <div class="group">
       <div class="glabel">${t('// аккаунт')}</div>
       <div class="acccard">${rows.join('')}</div>
@@ -613,7 +650,7 @@ function accountDashHtml(d) {
     ${serversHtml ? t('<div class="group"><div class="glabel">// сменить сервер</div>') + serversHtml + '</div>' : ''}
     ${(d.errors || []).length ? '<p class="note" style="color:var(--danger)">' + esc(d.errors.map(t).join(' · ')) + '</p>' : ''}
     <div class="btnrow">
-      <button class="ghost" data-link="https://vpn.theeva.ai/login">${t('ОТКРЫТЬ САЙТ')}</button>
+      <button class="ghost" data-link="https://panda.theeva.ai/login">${t('ОТКРЫТЬ САЙТ')}</button>
       <button class="ghost" id="siteLogoutBtn">${t('ВЫЙТИ')}</button>
     </div>`;
 }
@@ -696,6 +733,54 @@ function openPanel(id) {
   document.body.classList.add('panelopen');
   if (id === 'panelLogs') loadLogs();
   if (id === 'panelAccount') refreshAccount();
+  if (id === 'panelSupport') loadSupport();
+}
+
+/* ------------------------------------------------------------------ */
+/* Поддержка                                                           */
+/* ------------------------------------------------------------------ */
+
+let supportBusy = false;
+
+function supportHtml(data, error) {
+  const msgs = (data && data.messages) || [];
+  const list = msgs.length
+    ? msgs.map((m) =>
+        `<div class="supmsg ${m.sender === 'USER' ? 'mine' : 'theirs'}">` +
+        `<span>${m.sender === 'USER' ? t('Вы') : t('Поддержка')} · ${esc(new Date(m.createdAt).toLocaleString())}</span>` +
+        `<p>${esc(m.body || (m.hasImage ? t('[фото — откройте на сайте]') : ''))}</p></div>`).join('')
+    : `<div class="emptyhint">${t('Сообщений пока нет. Напишите — ответим здесь и в Telegram.')}</div>`;
+  return `
+    <div class="suplist" id="supList">${list}</div>
+    ${error ? `<p class="note" style="color:var(--danger)">${esc(error)}</p>` : ''}
+    <div class="group">
+      <label class="field"><span>${t('Сообщение')}</span><textarea id="supText" rows="3" maxlength="2000"></textarea></label>
+      <div class="btnrow" style="padding:8px 10px 10px">
+        <button class="ghost" id="supReload">${t('ОБНОВИТЬ')}</button>
+        <button class="primary" id="supSend">${t('ОТПРАВИТЬ')}</button>
+      </div>
+    </div>`;
+}
+
+async function loadSupport(text) {
+  const box = $('supportBox');
+  if (!box || supportBusy) return;
+  if (!state || !state.site || !state.site.authorized) {
+    box.innerHTML = `<div class="emptyhint">${t('Чтобы написать в поддержку, войдите в личный кабинет.')}</div>` +
+      `<div class="btnrow"><button class="primary" data-open-account>${t('ВОЙТИ')}</button></div>`;
+    return;
+  }
+  supportBusy = true;
+  if (!text) box.innerHTML = t('<div class="emptyhint">ЗАГРУЗКА…</div>');
+  const res = await api.siteSupport(text || '');
+  supportBusy = false;
+  box.innerHTML = supportHtml(res.ok ? res.data : null, res.ok ? null : res.error);
+  const list = $('supList');
+  if (list) list.scrollTop = list.scrollHeight;
+  if (!res.ok && text) {
+    const area = $('supText');
+    if (area) area.value = text;
+  }
 }
 
 function closePanel() {
@@ -841,6 +926,16 @@ function wire() {
 
   $('btnRefreshAccount').addEventListener('click', refreshAccount);
 
+  $('supportBox').addEventListener('click', async (e) => {
+    if (e.target.closest('#supReload')) return loadSupport();
+    if (e.target.closest('[data-open-account]')) return openPanel('panelAccount');
+    if (e.target.closest('#supSend')) {
+      const text = (($('supText') || {}).value || '').trim();
+      if (!text) return;
+      await loadSupport(text);
+    }
+  });
+
   $('accountBox').addEventListener('click', async (e) => {
     if (e.target.closest('#siteLoginBtn')) {
       const email = ($('siteEmail') || {}).value;
@@ -860,6 +955,20 @@ function wire() {
       render(await api.getState());
       await refreshAccount();
       toast(t('Вход выполнен'), 'ok');
+      return;
+    }
+
+    if (e.target.closest('#siteLinkBtn')) {
+      // Повторное нажатие, пока старый код ещё ждёт, начинает вход заново
+      const res = await api.siteLinkStart();
+      if (!res.ok) return renderAccount(res.error);
+      linkCode = res.code;
+      renderAccount();
+      return;
+    }
+
+    if (e.target.closest('#siteLinkCancelBtn')) {
+      await api.siteLinkCancel();
       return;
     }
 
@@ -1059,6 +1168,16 @@ function wire() {
     }
   });
   api.on('toast', ({ text, kind }) => toast(text, kind));
+  api.on('site-link', async ({ status }) => {
+    linkCode = null;
+    if (status === 'APPROVED') {
+      render(await api.getState());
+      await refreshAccount();
+      toast(t('Вход выполнен'), 'ok');
+      return;
+    }
+    renderAccount(status === 'REJECTED' ? t('Вход отклонён на сайте') : status === 'EXPIRED' ? t('Код устарел — начните вход заново') : null);
+  });
   api.on('selftest', (result) => {
     if (result && !result.ok) toast(t('Туннель поднят, но трафик не проходит'), 'err');
   });

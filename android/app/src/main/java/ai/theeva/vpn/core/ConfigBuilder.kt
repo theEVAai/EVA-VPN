@@ -6,38 +6,71 @@ import org.json.JSONObject
 /**
  * Сборка конфигурации sing-box для телефона.
  *
- * За основу взят генератор настольного клиента (src/main/config.js), но
- * четыре вещи намеренно сделаны иначе — каждая по измеренной причине:
+ * Значения здесь сверены с рабочим приложением на том же ядре (libbox),
+ * а не выбраны по рассуждению. Предыдущий набор был выбран именно по
+ * рассуждению — и туннель поднимался, но трафик не шёл.
  *
- * 1. IPv6 НЕ блокируется. На компьютере мы его выключаем как частый канал
- *    утечки настоящего адреса. У сотовых операторов сеть сплошь и рядом
- *    только на IPv6 с NAT64 — там такое правило оставит телефон без
- *    интернета вообще, и человек решит, что сломался VPN.
+ * 1. Только IPv4. У туннеля нет ни адреса IPv6, ни маршрута ::/0, а DNS
+ *    отвечает стратегией ipv4_only. Довод «у операторов сеть бывает только
+ *    на IPv6» верен сам по себе, но здесь он не работает: если у сервера по
+ *    ключу нет выхода в IPv6, каждое такое соединение просто виснет до
+ *    истечения времени — а страница к тому моменту уже «грузится вечно».
  *
- * 2. MTU 1400, а не 9000. Девять тысяч имеют смысл на проводной сети;
- *    в сотовой реальный размер пакета около 1400, и всё, что больше,
- *    режется по дороге.
+ * 2. Стек mixed, а не gvisor: системный для TCP, gvisor для UDP.
  *
- * 3. Нет правил по имени программы. На Android процессов с путями к .exe
+ * 3. MTU 9000. Размер пакета внутри туннеля не уходит в сеть как есть:
+ *    стек завершает соединение у себя и открывает наружу новое, с обычным
+ *    для канала размером. Поэтому крупный MTU уменьшает накладные расходы
+ *    и ничего не режет — 1400 был перестраховкой ни от чего.
+ *
+ * 4. packet_encoding = xudp. Я его сначала убрал, сверяясь с чужим
+ *    приложением, — и UDP через туннель перестал ходить совсем: запрос
+ *    уходил в прокси и не возвращался («context deadline exceeded»).
+ *    Наши серверы на 3x-ui, то есть на Xray, а он переносит UDP именно
+ *    через xudp. В рабочей настольной конфигурации он тоже стоит.
+ *
+ * 5. Нет правил по имени программы. На Android процессов с путями к .exe
  *    нет; раздельное туннелирование делается списком пакетов, и он
  *    передаётся отдельно, при запуске службы (OverrideOptions).
  *
- * 4. strict_route выключен. На Android маршрутами распоряжается система
+ * 6. strict_route выключен: маршрутами на Android распоряжается система
  *    через VpnService, а не ядро.
  */
 object ConfigBuilder {
+
+    /**
+     * Порт локального входа для самопроверки.
+     *
+     * Намеренно редкий. Первый вариант был 2080 — а это порт из шаблона
+     * avoVPN и половины клиентов на этом ядре. Если такой клиент стоит на
+     * том же телефоне, порт занят: наш вход не поднимается, ядро не
+     * стартует целиком, а проверка соединения при этом стучится к чужому
+     * прокси и получает ответ от него. Два отказа сразу, и оба выглядят
+     * как «наше приложение не работает».
+     */
+    const val PROBE_PORT = 39280
 
     const val TUN_IPV4 = "172.19.0.1/30"
     const val TUN_IPV6 = "fdfe:dcba:9876::1/126"
 
     /** Настройки, влияющие на конфигурацию. */
     data class Options(
-        val mtu: Int = 1400,
-        /** Разрешить IPv6 внутри туннеля. Выключать только осознанно. */
-        val ipv6: Boolean = true,
+        val mtu: Int = 9000,
+        val connectTimeout: Int = 30,
+        /** Пускать ли IPv6 в туннель. По умолчанию нет — см. пункт 1 выше. */
+        val ipv6: Boolean = false,
         val dnsRemote: String = "https://1.1.1.1/dns-query",
-        val dnsDirect: String = "1.1.1.1",
-        val logLevel: String = "warn",
+        val dnsDirect: String = "77.88.8.8",
+        val logLevel: String = "info",
+        /**
+         * Куда ядро пишет журнал. Пустая строка — никуда.
+         *
+         * Обязательно задавать явно: Libbox.redirectStderr ловит только
+         * аварийный дамп (debug.SetCrashOutput), а обычный журнал в него не
+         * попадает. Без output журнал подключения остаётся пустым — и
+         * разбираться приходится вслепую.
+         */
+        val logPath: String = "",
         /** Ключи включённых модулей (см. RuleModules). */
         val enabledModules: Set<String> = RuleModules.ALL.filter { it.defaultOn }.map { it.key }.toSet(),
         /** Правила, заведённые человеком. */
@@ -50,12 +83,15 @@ object ConfigBuilder {
     /* Выход (сервер)                                                      */
     /* ------------------------------------------------------------------ */
 
-    fun buildOutbound(p: Profile, tag: String): JSONObject {
+    fun buildOutbound(profile: Profile, tag: String, connectTimeout: Int = 30): JSONObject {
+        // Reparse stored links so old imports cannot silently become plain TCP.
+        val p = if (profile.link.isNotBlank()) Keys.parseLink(profile.link) ?: profile else profile
         val out = JSONObject()
         out.put("type", p.type)
         out.put("tag", tag)
         out.put("server", p.server)
         out.put("server_port", p.port)
+        out.put("connect_timeout", "${connectTimeout.coerceIn(5, 120)}s")
 
         when (p.type) {
             "vless" -> {
@@ -83,7 +119,7 @@ object ConfigBuilder {
                     )
                 }
             }
-            else -> throw IllegalArgumentException("Неподдерживаемый тип ключа: ${p.type}")
+            else -> throw Failure(Reason.KEY_TYPE, p.type)
         }
 
         // hysteria2 без TLS не бывает: ядро отказывается запускаться с
@@ -229,16 +265,19 @@ object ConfigBuilder {
         val dnsServers = JSONArray()
         val remote = o.dnsRemote.trim()
         if (remote.startsWith("https://")) {
-            val withoutScheme = remote.removePrefix("https://")
-            val hostPart = withoutScheme.substringBefore('/')
-            val pathPart = withoutScheme.substringAfter('/', "")
+            val url = java.net.URI(remote)
+            if (url.host.isNullOrEmpty() || url.userInfo != null || url.fragment != null) {
+                throw Failure(Reason.DNS_BAD_URL)
+            }
             val s = JSONObject()
                 .put("type", "https")
                 .put("tag", "dns-remote")
-                .put("server", hostPart)
+                .put("server", url.host.removePrefix("[").removeSuffix("]"))
                 .put("detour", "proxy")
                 .put("domain_resolver", "dns-direct")
-            if (pathPart.isNotEmpty()) s.put("path", "/$pathPart")
+            if (url.port > 0) s.put("server_port", url.port)
+            val path = url.rawPath.orEmpty().ifEmpty { "/dns-query" }
+            s.put("path", path + (url.rawQuery?.let { "?$it" } ?: ""))
             dnsServers.put(s)
         } else {
             dnsServers.put(
@@ -246,6 +285,13 @@ object ConfigBuilder {
                     .put("server", remote.ifEmpty { "1.1.1.1" }).put("detour", "proxy")
             )
         }
+        // Без detour — и это правильно, а не упущение. DNS-серверы не
+        // проходят через правила маршрутизации: при пустом detour ядро даёт
+        // им обычный системный набиратель (common/dialer/dialer.go), а на
+        // Android его сокет защищён через protect(). То есть «локальный» DNS
+        // и так идёт мимо туннеля. Написать здесь detour: "direct" нельзя —
+        // ядро отвечает «detour to an empty direct outbound makes no sense»
+        // и не запускается вовсе.
         dnsServers.put(
             JSONObject().put("type", "udp").put("tag", "dns-direct").put("server", o.dnsDirect)
         )
@@ -255,8 +301,8 @@ object ConfigBuilder {
             .put("servers", dnsServers)
             .put("rules", dnsRules)
             .put("final", "dns-remote")
-            // На телефоне запрещать IPv6 нельзя: у операторов бывает сеть
-            // только на нём. Просим предпочитать IPv4, но не отрезать IPv6.
+            // Пока IPv6 не разрешён явно — не спрашиваем адреса, которых
+            // всё равно некуда отправить
             .put("strategy", if (o.ipv6) "prefer_ipv4" else "ipv4_only")
             .put("independent_cache", true)
 
@@ -272,12 +318,27 @@ object ConfigBuilder {
             .put("auto_route", true)
             // Маршрутами на Android распоряжается система через VpnService
             .put("strict_route", false)
-            .put("stack", "gvisor")
+            // mixed: системный стек для TCP, gvisor для UDP
+            .put("stack", "mixed")
+            // без этого UDP-сессии рвутся при смене адреса собеседника,
+            // а на этом держатся и игры, и QUIC
+            .put("endpoint_independent_nat", true)
 
-        val inbounds = JSONArray().put(tun)
+        // Локальный вход рядом с туннелем — так же, как в рабочих сборках
+        // на этом ядре. Нужен не для трафика, а для проверки: приложение
+        // выведено из туннеля и иначе не может спросить у собственного ядра,
+        // проходит ли через него хоть один запрос. Слушает только 127.0.0.1,
+        // наружу не виден.
+        val probe = JSONObject()
+            .put("type", "mixed")
+            .put("tag", "probe-in")
+            .put("listen", "127.0.0.1")
+            .put("listen_port", PROBE_PORT)
+
+        val inbounds = JSONArray().put(tun).put(probe)
 
         val outbounds = JSONArray()
-            .put(buildOutbound(profile, "proxy"))
+            .put(buildOutbound(profile, "proxy", o.connectTimeout))
             .put(JSONObject().put("type", "direct").put("tag", "direct"))
 
         val route = JSONObject()
@@ -287,7 +348,13 @@ object ConfigBuilder {
             .put("default_domain_resolver", JSONObject().put("server", "dns-direct"))
 
         return JSONObject()
-            .put("log", JSONObject().put("level", o.logLevel).put("timestamp", true))
+            .put(
+                "log",
+                JSONObject()
+                    .put("level", o.logLevel)
+                    .put("timestamp", true)
+                    .apply { if (o.logPath.isNotEmpty()) put("output", o.logPath) }
+            )
             .put("dns", dns)
             .put("inbounds", inbounds)
             .put("outbounds", outbounds)

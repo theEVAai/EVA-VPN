@@ -29,6 +29,11 @@ class EvaTunnelProvider: NEPacketTunnelProvider,
     private var commandServer: LibboxCommandServer?
     private var interfaceMonitor: NWPathMonitorBox?
     private let log = Logger(subsystem: "ai.theeva.vpn", category: "tunnel")
+    /// Строгий режим: ядро спрашивает о нём через includeAllNetworks().
+    /// Берём из профиля системы, а не из тумблера в настройках: делает iOS
+    /// то, что записано в профиле, а тумблер мог смениться уже после
+    /// подключения и применится только при следующем.
+    private var allNetworks = false
 
     /* ------------------------------------------------------------------ */
     /* Жизненный цикл                                                      */
@@ -40,16 +45,18 @@ class EvaTunnelProvider: NEPacketTunnelProvider,
             throw NSError(
                 domain: "ai.theeva.vpn",
                 code: 1,
-                userInfo: [NSLocalizedDescriptionKey: "Сначала добавьте ключ доступа"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("Сначала добавьте ключ доступа", "Add an access key first")]
             )
         }
 
         let config = try ConfigBuilder.buildJSON(profile: profile, options: store.configOptions)
+        allNetworks = (protocolConfiguration as? NETunnelProviderProtocol)?.includeAllNetworks ?? false
 
         // Рабочие каталоги ядра — внутри общей группы, чтобы их видело
         // и приложение (например, для журнала).
         guard let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: Store.appGroup) else {
-            throw ParseError(message: "Не настроена App Group group.ai.theeva.vpn для приложения и расширения.")
+            throw ParseError(message: L10n.t("Не настроена App Group group.ai.theeva.vpn для приложения и расширения.",
+                                             "App Group group.ai.theeva.vpn is not set up for the app and the extension."))
         }
 
         let work = base.appendingPathComponent("work", isDirectory: true)
@@ -68,7 +75,7 @@ class EvaTunnelProvider: NEPacketTunnelProvider,
         guard let server = LibboxNewCommandServer(self, self, &serverError) else {
             throw serverError ?? NSError(
                 domain: "ai.theeva.vpn", code: 2,
-                userInfo: [NSLocalizedDescriptionKey: "Не удалось создать службу ядра"]
+                userInfo: [NSLocalizedDescriptionKey: L10n.t("Не удалось создать службу ядра", "Could not create the core service")]
             )
         }
         commandServer = server
@@ -168,6 +175,12 @@ class EvaTunnelProvider: NEPacketTunnelProvider,
     }
 
     /// На iOS сокеты ядра выводит из туннеля сама система.
+    ///
+    /// В Go это UsePlatformAutoDetectInterfaceControl и
+    /// AutoDetectInterfaceControl, но Swift при импорте из Objective-C
+    /// сокращает имена — компилятор в облачной сборке 17.10 требовал именно
+    /// такие (коммит a8fda67). «Исправлять» под имена из Go нельзя: класс
+    /// перестанет реализовывать протокол ядра.
     func usePlatformAutoDetectControl() -> Bool { false }
 
     func autoDetectControl(_: Int32) throws {}
@@ -214,7 +227,7 @@ class EvaTunnelProvider: NEPacketTunnelProvider,
     /// В расширении сети — да, мы именно в нём.
     func underNetworkExtension() -> Bool { true }
 
-    func includeAllNetworks() -> Bool { false }
+    func includeAllNetworks() -> Bool { allNetworks }
 
     func clearDNSCache() {}
 

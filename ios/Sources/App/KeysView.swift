@@ -21,9 +21,7 @@ struct KeysView: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text("КЛЮЧИ ДОСТУПА")
-                        .font(.system(size: 17, weight: .bold, design: .monospaced))
-                        .foregroundColor(Eva.cream)
+                    EvaTitle(L10n.t("КЛЮЧИ ДОСТУПА", "ACCESS KEYS"))
 
                     TextEditor(text: $text)
                         .font(.system(size: 13, design: .monospaced))
@@ -34,27 +32,27 @@ struct KeysView: View {
                         .overlay(Rectangle().stroke(Eva.line, lineWidth: 1))
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                        .accessibilityLabel("Ключ или HTTPS-ссылка на подписку")
+                        .accessibilityLabel(L10n.t("Ключ или HTTPS-ссылка на подписку", "Key or HTTPS subscription link"))
 
-                    Text("Вставьте vless:// или ссылку на подписку")
+                    Text(L10n.t("Вставьте vless:// или ссылку на подписку", "Paste vless:// or a subscription link"))
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundColor(Eva.creamDim)
 
                     HStack(spacing: 8) {
-                        Button("ИЗ БУФЕРА") {
+                        Button(L10n.t("ИЗ БУФЕРА", "PASTE")) {
                             #if canImport(UIKit)
                             text = UIPasteboard.general.string ?? ""
                             #endif
                         }
                         .buttonStyle(GhostButton())
 
-                        Button(loading ? "ЗАГРУЗКА…" : "ДОБАВИТЬ") { Task { await add() } }
+                        Button(loading ? L10n.t("ЗАГРУЗКА…", "LOADING…") : L10n.t("ДОБАВИТЬ", "ADD")) { Task { await add() } }
                             .buttonStyle(PrimaryButton())
                     }
                     .disabled(loading)
 
                     if profiles.contains(where: { $0.source.hasPrefix("sub:https://") }) {
-                        Button("ОБНОВИТЬ ПОДПИСКИ") { Task { await refreshSubscriptions() } }
+                        Button(L10n.t("ОБНОВИТЬ ПОДПИСКИ", "REFRESH SUBSCRIPTIONS")) { Task { await refreshSubscriptions() } }
                             .buttonStyle(GhostButton())
                             .disabled(loading)
                     }
@@ -65,14 +63,11 @@ struct KeysView: View {
                             .foregroundColor(Eva.creamDim)
                     }
 
-                    Text("// добавленные")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundColor(Eva.creamDim)
-                        .padding(.top, 6)
+                    EvaSection(L10n.t("добавленные", "added"))
 
                     VStack(spacing: 0) {
                         if profiles.isEmpty {
-                            row(title: "Пока нет ни одного ключа", hint: nil, trailing: nil)
+                            row(title: L10n.t("Пока нет ни одного ключа", "No keys yet"), hint: nil, trailing: nil)
                         } else {
                             ForEach(Array(profiles.enumerated()), id: \.element.id) { index, profile in
                                 if index > 0 { Divider().background(Eva.line) }
@@ -94,30 +89,30 @@ struct KeysView: View {
         return row(
             title: (isActive ? "● " : "○ ") + profile.name,
             hint: "\(profile.type) · \(profile.server):\(profile.port) · " +
-                  (profile.source == "manual" ? "вручную" : "подписка"),
+                  (profile.source == "manual" ? L10n.t("вручную", "manual") : L10n.t("подписка", "subscription")),
             trailing: AnyView(
                 Button("×") {
                     guard !loading else { return }
                     if isActive && (tunnel.isConnected || tunnel.isBusy) {
-                        message = "Отключите VPN перед удалением активного ключа."
+                        message = L10n.t("Отключите VPN перед удалением активного ключа.", "Disconnect the VPN before deleting the active key.")
                         return
                     }
                     store.removeProfile(id: profile.id)
                     reload()
                 }
                 .buttonStyle(GhostButton())
-                .accessibilityLabel("Удалить ключ \(profile.name)")
+                .accessibilityLabel(L10n.t("Удалить ключ \(profile.name)", "Delete key \(profile.name)"))
             )
         )
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !loading else { return }
-            if tunnel.isConnected || tunnel.isBusy {
-                message = "Отключите VPN перед выбором другого ключа."
-                return
-            }
+            guard !loading, profile.id != activeId else { return }
             store.activeId = profile.id
             reload()
+            // как на главном экране: включённый VPN сразу уходит на новый ключ
+            if tunnel.isConnected || tunnel.isBusy {
+                Task { await tunnel.reconnect() }
+            }
         }
     }
 
@@ -153,15 +148,17 @@ struct KeysView: View {
                 count = store.replaceSubscription("sub:" + input, incoming: parsed)
             } else {
                 let parsed = try Keys.parseMany(input)
-                guard !parsed.isEmpty else { throw ParseError(message: "Не похоже на ключ или ссылку подписки.") }
+                guard !parsed.isEmpty else { throw ParseError(message: L10n.t("Не похоже на ключ или ссылку подписки.", "This does not look like a key or a subscription link.")) }
                 count = store.addProfiles(parsed)
             }
             text = ""
-            message = "Ключей добавлено или обновлено: \(count)"
-            if tunnel.isConnected { message! += ". Для применения переподключите VPN." }
+            message = L10n.t("Ключей добавлено или обновлено: \(count)", "Keys added or updated: \(count)")
+            if tunnel.isConnected { message! += L10n.t(". Для применения переподключите VPN.", ". Reconnect the VPN to apply.") }
             reload()
         } catch {
-            message = error is ParseError ? error.localizedDescription : "Подписка не загрузилась. Проверьте ссылку и соединение."
+            message = error is ParseError
+                ? error.localizedDescription
+                : L10n.t("Подписка не загрузилась. Проверьте ссылку и соединение.", "The subscription did not load. Check the link and the connection.")
         }
     }
 
@@ -170,18 +167,10 @@ struct KeysView: View {
         guard !loading else { return }
         loading = true
         defer { loading = false }
-        let sources = Set(store.profiles.map(\.source).filter { $0.hasPrefix("sub:https://") })
-        var updated = 0
-        var failed = 0
-        for source in sources {
-            do {
-                let incoming = try await Subscription.fetch(String(source.dropFirst(4)))
-                store.replaceSubscription(source, incoming: incoming)
-                updated += 1
-            } catch { failed += 1 }
-        }
-        message = "Подписок обновлено: \(updated). Ошибок: \(failed). При ошибке прежние ключи сохранены."
-        if tunnel.isConnected { message! += " Переподключите VPN для применения." }
+        let (updated, failed) = await Subscription.refreshAll(store)
+        message = L10n.t("Подписок обновлено: \(updated). Ошибок: \(failed). При ошибке прежние ключи сохранены.",
+                         "Subscriptions updated: \(updated). Errors: \(failed). On error the previous keys are kept.")
+        if tunnel.isConnected { message! += L10n.t(" Переподключите VPN для применения.", " Reconnect the VPN to apply.") }
         reload()
     }
 

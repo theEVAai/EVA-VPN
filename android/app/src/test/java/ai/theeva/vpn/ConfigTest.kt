@@ -1,6 +1,7 @@
 package ai.theeva.vpn
 
 import ai.theeva.vpn.core.ConfigBuilder
+import ai.theeva.vpn.core.Meaning
 import ai.theeva.vpn.core.PatternKind
 import ai.theeva.vpn.core.Patterns
 import ai.theeva.vpn.core.Profile
@@ -44,7 +45,13 @@ class ConfigTest {
             uuid = "00000000-0000-0000-0000-000000000000",
             flow = "xtls-rprx-vision",
             tls = Tls(tls),
-            link = "vless://test"
+            // Ссылка настоящая: сборщик разбирает сохранённую ссылку заново
+            // (чтобы старый импорт не стал молча обычным TCP), и заглушка
+            // вроде «vless://test» роняла все проверки, где участвует ключ
+            link = "vless://00000000-0000-0000-0000-000000000000@1.2.3.4:443" +
+                "?security=reality&sni=example.com&fp=chrome" +
+                "&pbk=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&sid=0123abcd" +
+                "&flow=xtls-rprx-vision&type=tcp#Test"
         )
     }
 
@@ -63,24 +70,59 @@ class ConfigTest {
         val config = JSONObject(json)
         val inbound = config.getJSONArray("inbounds").getJSONObject(0)
         assertEquals("tun", inbound.getString("type"))
-        // MTU для сотовой сети, а не проводной
-        assertEquals(1400, inbound.getInt("mtu"))
+        // Крупный MTU здесь безопасен: стек завершает соединение у себя и
+        // наружу открывает новое, обычного для канала размера
+        assertEquals(9000, inbound.getInt("mtu"))
         // маршрутами на Android распоряжается система
         assertEquals(false, inbound.getBoolean("strict_route"))
+        assertEquals("mixed", inbound.getString("stack"))
+        assertTrue(inbound.getBoolean("endpoint_independent_nat"))
+
+        // По умолчанию в туннеле только IPv4. Адрес IPv6 без работающего
+        // выхода в IPv6 даёт зависание вместо отказа: соединение уходит
+        // и ждёт до истечения времени, а страница «грузится вечно».
+        val address = inbound.getJSONArray("address")
+        assertEquals(1, address.length())
+        assertTrue(!address.getString(0).contains(":"), "адреса IPv6 быть не должно")
+        assertEquals("ipv4_only", config.getJSONObject("dns").getString("strategy"))
 
         val outbound = config.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", outbound.getString("type"))
         assertEquals("xtls-rprx-vision", outbound.getString("flow"))
+        // Без xudp через Xray не проходит UDP: запрос уходит в прокси и не
+        // возвращается, а значит не решается ни одно имя
         assertEquals("xudp", outbound.getString("packet_encoding"))
+    }
 
-        // IPv6 на телефоне не режем: у операторов бывает сеть только на нём
-        val rules = config.getJSONObject("route").getJSONArray("rules")
-        var blocksIpv6 = false
-        for (i in 0 until rules.length()) {
-            val r = rules.getJSONObject(i)
-            if (r.optInt("ip_version") == 6 && r.optString("action") == "reject") blocksIpv6 = true
+    @Test
+    fun `журнал ядра пишется в указанный файл`() {
+        // Без log.output журнал подключения остаётся пустым при работающем
+        // туннеле: redirectStderr ловит только аварийный дамп. Экран
+        // «журнал пуст» стоил целого круга поисков вслепую.
+        val json = ConfigBuilder.buildJson(
+            sampleVless(),
+            ConfigBuilder.Options(logPath = "/data/eva/core.log")
+        )
+        val log = JSONObject(json).getJSONObject("log")
+        assertEquals("/data/eva/core.log", log.getString("output"))
+        assertEquals("info", log.getString("level"))
+    }
+
+    @Test
+    fun `локальный вход для проверки не занимает чужой порт`() {
+        // 2080 — порт из шаблонов половины клиентов на этом ядре. Если такой
+        // клиент стоит рядом, наш вход не поднимется и ядро не стартует.
+        assertTrue(ConfigBuilder.PROBE_PORT != 2080)
+        val config = JSONObject(ConfigBuilder.buildJson(sampleVless()))
+        val inbounds = config.getJSONArray("inbounds")
+        var probe: JSONObject? = null
+        for (i in 0 until inbounds.length()) {
+            val item = inbounds.getJSONObject(i)
+            if (item.optString("tag") == "probe-in") probe = item
         }
-        assertTrue(!blocksIpv6, "IPv6 не должен блокироваться на телефоне")
+        assertTrue(probe != null, "вход для проверки должен быть в конфигурации")
+        assertEquals("127.0.0.1", probe!!.getString("listen"))
+        assertEquals(ConfigBuilder.PROBE_PORT, probe.getInt("listen_port"))
     }
 
     @Test
@@ -120,7 +162,8 @@ class ConfigTest {
         for ((input, kind) in cases) {
             val u = Patterns.understand(input)
             assertEquals(kind, u.kind, "не так понят ввод: $input")
-            assertTrue(u.explanation.isNotEmpty(), "нет объяснения для: $input")
+            assertTrue(u.meaning != Meaning.EMPTY, "нет объяснения для: $input")
+            assertTrue(u.shown.isNotEmpty(), "объяснению нечего показать для: $input")
         }
 
         // из ссылки берётся только имя узла

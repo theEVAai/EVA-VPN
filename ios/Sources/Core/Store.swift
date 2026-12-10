@@ -25,6 +25,9 @@ final class Store {
         static let ipv6 = "ipv6"
         static let dnsRemote = "dnsRemote"
         static let dnsDirect = "dnsDirect"
+        static let autoConnect = "autoConnect"
+        static let killSwitch = "killSwitch"
+        static let siteSubscription = "siteSubscription"
     }
 
     init(defaults: UserDefaults? = nil) {
@@ -155,8 +158,9 @@ final class Store {
         set { defaults.set(min(120, max(5, newValue)), forKey: Key.connectTimeout) }
     }
 
+    /// По умолчанию выключен — почему, написано в ConfigBuilder (пункт 1).
     var ipv6: Bool {
-        get { defaults.object(forKey: Key.ipv6) as? Bool ?? true }
+        get { defaults.object(forKey: Key.ipv6) as? Bool ?? false }
         set { defaults.set(newValue, forKey: Key.ipv6) }
     }
 
@@ -168,6 +172,34 @@ final class Store {
     var dnsDirect: String {
         get { defaults.string(forKey: Key.dnsDirect) ?? "1.1.1.1" }
         set { defaults.set(newValue, forKey: Key.dnsDirect) }
+    }
+
+    /// Держать VPN включённым: система сама поднимает туннель при смене сети
+    /// и после перезагрузки (Connect On Demand), пока человек не нажмёт
+    /// «отключить». По умолчанию включено — как автоподключение на компьютере.
+    var autoConnect: Bool {
+        get { defaults.object(forKey: Key.autoConnect) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Key.autoConnect) }
+    }
+
+    /// Строгий режим (includeAllNetworks). По умолчанию выключен — почему,
+    /// написано у TunnelManager.prepare().
+    var killSwitch: Bool {
+        get { defaults.object(forKey: Key.killSwitch) as? Bool ?? false }
+        set { defaults.set(newValue, forKey: Key.killSwitch) }
+    }
+
+    /// Адрес подписки устройства из кабинета (stableUrl). Запоминается
+    /// отдельно от ключей: при входе в другой аккаунт прежнюю подписку надо
+    /// заменить, а не копить рядом вторую.
+    var siteSubscription: String {
+        get { defaults.string(forKey: Key.siteSubscription) ?? "" }
+        set { defaults.set(newValue, forKey: Key.siteSubscription) }
+    }
+
+    /// Убирает ключи одного источника целиком — прежнюю подписку с сайта.
+    func removeSource(_ source: String) {
+        profiles = profiles.filter { $0.source != source }
     }
 
     /// Всё, что влияет на конфигурацию ядра, одним объектом.

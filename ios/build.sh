@@ -37,7 +37,7 @@ elif [[ "$mode" == --ipa ]]; then
     -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
     -derivedDataPath "$out/DerivedData" -archivePath "$out/EVA-VPN.xcarchive" \
     CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
-    CURRENT_PROJECT_VERSION="${EVA_BUILD_NUMBER:-2}" archive
+    CURRENT_PROJECT_VERSION="${EVA_BUILD_NUMBER:-4}" archive
 
   app="$out/EVA-VPN.xcarchive/Products/Applications/EVA VPN.app"
   [[ -d "$app/PlugIns/EvaTunnel.appex" ]] || fail "archive is missing the VPN extension"
@@ -60,7 +60,10 @@ elif [[ "$mode" == --ipa ]]; then
   package="$(mktemp -d "$out/package.XXXXXX")"
   mkdir "$package/Payload"
   ditto "$app" "$package/Payload/EVA VPN.app"
-  ipa="$out/EVA-VPN-0.6.0-iOS-unsigned.ipa"
+  # Версию берём из project.yml, чтобы имя файла не отставало от приложения.
+  version="$(sed -n 's/^ *MARKETING_VERSION: *"\([^"]*\)".*/\1/p' "$here/project.yml" | head -n 1)"
+  [[ -n "$version" ]] || fail "MARKETING_VERSION not found in project.yml"
+  ipa="$out/EVA-VPN-$version-iOS-unsigned.ipa"
   ditto -c -k --keepParent "$package/Payload" "$ipa"
   (cd "$out" && shasum -a 256 "$(basename "$ipa")" > "$(basename "$ipa").sha256")
   echo "IPA: $ipa (requires Apple signing before installation)"

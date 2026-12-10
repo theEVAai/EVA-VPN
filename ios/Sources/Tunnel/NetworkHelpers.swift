@@ -14,16 +14,29 @@ final class NWPathMonitorBox {
     private let listener: LibboxInterfaceUpdateListenerProtocol
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "ai.theeva.vpn.path")
+    /// Ожидание первого известия о сети. Задаётся до запуска монитора, а
+    /// дальше трогается только на его очереди, поэтому без блокировок.
+    private var firstUpdate: DispatchSemaphore?
 
     init(listener: LibboxInterfaceUpdateListenerProtocol) {
         self.listener = listener
     }
 
+    /// Возвращается после первого известия о сети, а не сразу.
+    ///
+    /// NWPathMonitor сообщает о сети асинхронно, а ядро сразу после запуска
+    /// слежения начинает подключаться к серверу — и без известного
+    /// интерфейса первые соединения падают с «нет доступной сети». Так же
+    /// ждёт и официальный клиент sing-box для iOS. Предел в три секунды —
+    /// чтобы молчащий монитор не повесил запуск туннеля целиком.
     func start() {
+        let first = DispatchSemaphore(value: 0)
+        firstUpdate = first
         monitor.pathUpdateHandler = { [weak self] path in
             self?.notify(path)
         }
         monitor.start(queue: queue)
+        _ = first.wait(timeout: .now() + 3)
     }
 
     func stop() {
@@ -31,6 +44,10 @@ final class NWPathMonitorBox {
     }
 
     private func notify(_ path: NWPath) {
+        defer {
+            firstUpdate?.signal()
+            firstUpdate = nil
+        }
         guard path.status == .satisfied else {
             listener.updateDefaultInterface("", interfaceIndex: -1, isExpensive: false, isConstrained: false)
             return

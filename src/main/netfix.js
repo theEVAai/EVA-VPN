@@ -136,24 +136,109 @@ async function waitAdapterGone(alias, timeoutMs = 4000, signal) {
   return r.code === 0 && r.stdout.trim() === 'GONE';
 }
 
-/** Снимает зависшие процессы ядра (например, после падения приложения). */
-async function killOrphanCores(coreExe, configFile, signal) {
-  // Never terminate another client's sing-box. Both the executable and the
-  // configuration must belong to this EVA installation/user profile.
+/**
+ * Mark of the core this user profile started: pid and spawn time, next to
+ * the config. Written on spawn, removed when that core exits. A mark found
+ * at the next start means the app went down while its core kept running.
+ */
+function coreMarkFile(configFile) {
+  return path.join(path.dirname(path.resolve(configFile)), 'core.pid');
+}
+
+function rememberCore(configFile, pid) {
+  if (!configFile || !Number.isInteger(pid)) return;
+  try { fs.writeFileSync(coreMarkFile(configFile), JSON.stringify({ pid, at: Date.now() }), 'utf8'); }
+  catch { /* без отметки хвост найдёт только ручной ремонт */ }
+}
+
+function forgetCore(configFile, pid) {
+  if (!configFile) return;
+  const file = coreMarkFile(configFile);
+  try {
+    const mark = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (pid == null || mark.pid === pid) fs.unlinkSync(file);
+  } catch { /* отметки нет — и не надо */ }
+}
+
+/**
+ * Снимает зависшие процессы ядра (например, после падения приложения).
+ *
+ * Never terminate another client's sing-box. What proves a process is ours:
+ * the pid recorded in this user profile, plus the same executable and a
+ * start time matching the record (a reused pid fails that check).
+ *
+ * The old proof was the command line, read through WMI, on every connect.
+ * WMI on a real machine took 20 s per query, every time (Win32_Process walks
+ * every process on the system, and that one had 12 000 of them), against a
+ * 12 s timeout: each fresh connect waited 12 s and the orphan, when there
+ * was one, survived anyway. Get-Process does not go through WMI.
+ *
+ * thorough: also look for leftovers that have no mark, e.g. from a version
+ * that did not write one. Only for the explicit «repair network» action,
+ * where a slow WMI query is acceptable.
+ *
+ * Returns true when nothing of ours is left running, false when the marked
+ * core may still be alive (the mark is kept for the next attempt).
+ */
+async function killOrphanCores(coreExe, configFile, signal, { thorough = false } = {}) {
   if (!coreExe || !configFile) return false;
   const exe = path.resolve(coreExe).replace(/'/g, "''");
-  const config = path.resolve(configFile).replace(/'/g, "''");
-  const r = await runPs(
-    "$exe = '" + exe + "'\n$config = '" + config + "'\n" +
-    'Get-CimInstance Win32_Process -Filter "Name=\'sing-box.exe\'" -ErrorAction SilentlyContinue |\n' +
-    '  Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -and $_.CommandLine.IndexOf($config, [StringComparison]::OrdinalIgnoreCase) -ge 0 } |\n' +
-    '  ForEach-Object {\n' +
-    '    $ownedPid = [int]$_.ProcessId\n' +
-    '    Stop-Process -Id $ownedPid -Force -ErrorAction SilentlyContinue\n' +
-    '    Wait-Process -Id $ownedPid -Timeout 5 -ErrorAction SilentlyContinue\n' +
-    '  }', 12000, signal
-  );
-  return r.code === 0;
+  let mark = null;
+  try { mark = JSON.parse(fs.readFileSync(coreMarkFile(configFile), 'utf8')); } catch { /* нет отметки */ }
+  let marked = mark && Number.isInteger(mark.pid) && mark.pid > 0 && Number.isFinite(mark.at);
+  // The pid is not alive at all: the usual leftover of a shutdown or a crash,
+  // when the core died with the app. No PowerShell needed for that.
+  if (marked) {
+    try { process.kill(mark.pid, 0); }
+    catch (e) {
+      if (e.code === 'ESRCH') { forgetCore(configFile, mark.pid); marked = false; }
+    }
+  }
+  // The last core exited cleanly: nothing of ours is left, no process to start
+  if (!marked && !thorough) return true;
+
+  const lines = ["$exe = '" + exe + "'"];
+  if (marked) {
+    lines.push(
+      '$at = [DateTimeOffset]::FromUnixTimeMilliseconds(' + Math.round(mark.at) + ').UtcDateTime',
+      'function Test-Ours($id) {',
+      '  $p = Get-Process -Id $id -ErrorAction SilentlyContinue',
+      '  if (-not $p) { return $null }',
+      '  try { if ($p.Path -eq $exe -and [Math]::Abs(($p.StartTime.ToUniversalTime() - $at).TotalSeconds) -lt 60) { return $p } } catch {}',
+      '  return $null',
+      '}',
+      '$p = Test-Ours ' + mark.pid,
+      'if ($p) {',
+      '  Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue',
+      '  Wait-Process -Id $p.Id -Timeout 5 -ErrorAction SilentlyContinue',
+      '}',
+      // the mark may go only once the marked core is known to be gone or not ours
+      "if (-not (Test-Ours " + mark.pid + ")) { Write-Output 'MARK-GONE' }"
+    );
+  }
+  if (thorough) {
+    const config = path.resolve(configFile).replace(/'/g, "''");
+    lines.push(
+      "$config = '" + config + "'",
+      "foreach ($p in @(Get-Process -Name 'sing-box' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe })) {",
+      '  $info = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $p.Id) -ErrorAction SilentlyContinue',
+      '  if ($info -and $info.CommandLine -and $info.CommandLine.IndexOf($config, [StringComparison]::OrdinalIgnoreCase) -ge 0) {',
+      '    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue',
+      '    Wait-Process -Id $p.Id -Timeout 5 -ErrorAction SilentlyContinue',
+      '  }',
+      '}'
+    );
+  }
+  const r = await runPs(lines.join('\n'), thorough ? 60000 : 12000, signal);
+  if (!marked) return r.code === 0;
+  // Cancelled, timed out, failed, or the process would not die: keep the
+  // mark, and say so — the caller must not start a new core (and write a new
+  // mark over this one) while ours may still be running
+  if (r.code === 0 && !(signal && signal.aborted) && /MARK-GONE/.test(r.stdout)) {
+    forgetCore(configFile, mark.pid);
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -182,7 +267,7 @@ async function flushDns() {
 async function repairNetwork({ deep = false, coreExe, configFile } = {}) {
   const report = [];
 
-  await killOrphanCores(coreExe, configFile);
+  await killOrphanCores(coreExe, configFile, undefined, { thorough: true });
   report.push('Остановлены зависшие процессы ядра');
 
   // снимаем блокировки, которые мог оставить упавший клиент (наш или чужой)
@@ -387,19 +472,26 @@ async function restorePriority() {
  */
 const LOCAL_DAEMONS = ['cloudflared.exe', 'ngrok.exe', 'frpc.exe', 'tailscaled.exe'];
 
-async function localDaemonPaths(names) {
+async function localDaemonPaths(names, signal) {
   if (!names || !names.length) return [];
   const list = names.map((n) => "'" + n.replace(/\.exe$/i, '') + "'").join(',');
+  // read-only, so it is safe to kill on cancel
   const r = await runPs(
     'Get-Process ' + list + " -ErrorAction SilentlyContinue |" +
-    ' Select-Object -ExpandProperty Path -Unique'
+    ' Select-Object -ExpandProperty Path -Unique', 30000, signal
   );
   return r.stdout.split(/\r?\n/).map((x) => x.trim()).filter((x) => x.toLowerCase().endsWith('.exe'));
 }
 
-async function enableKillSwitch({ alias = TUN_NAME, coreExe, appExe, tunAddr, allowPrograms = LOCAL_DAEMONS }) {
+async function enableKillSwitch({ alias = TUN_NAME, coreExe, appExe, tunAddr, allowPrograms = LOCAL_DAEMONS, signal }) {
   const q = (v) => String(v || '').replace(/'/g, "''");
-  const daemons = await localDaemonPaths(allowPrograms);
+  const xrayExe = path.join(path.dirname(coreExe || ''), 'xray.exe');
+  const daemons = await localDaemonPaths(allowPrograms, signal);
+  // A cancelled connect must not switch the firewall to Block after the
+  // fact. The check sits here, before the firewall script, and the script
+  // itself never gets the signal: killing it halfway could leave rules
+  // removed or Block set with its output lost.
+  if (signal && signal.aborted) return { skipped: true };
   const extraAllow = daemons
     .map((exe, i) =>
       "New-NetFirewallRule -DisplayName 'EVA VPN local service " + i + "' -Group '" + FW_GROUP +
@@ -415,6 +507,10 @@ async function enableKillSwitch({ alias = TUN_NAME, coreExe, appExe, tunAddr, al
     // только до пересоздания адаптера, а адрес у нас фиксирован конфигом
     "New-NetFirewallRule -DisplayName 'EVA VPN tunnel addr' -Group '" + FW_GROUP + "' -Direction Outbound -Action Allow -LocalAddress '" + (tunAddr || '172.19.0.1') + "' -Profile Any -ErrorAction SilentlyContinue | Out-Null\n" +
     "New-NetFirewallRule -DisplayName 'EVA VPN core' -Group '" + FW_GROUP + "' -Direction Outbound -Action Allow -Program '" + q(coreExe) + "' -Profile Any -ErrorAction SilentlyContinue | Out-Null\n" +
+    // Второе ядро (xray.js) ходит к серверам ключей напрямую, как и sing-box
+    (fs.existsSync(xrayExe)
+      ? "New-NetFirewallRule -DisplayName 'EVA VPN xray' -Group '" + FW_GROUP + "' -Direction Outbound -Action Allow -Program '" + q(xrayExe) + "' -Profile Any -ErrorAction SilentlyContinue | Out-Null\n"
+      : '') +
     (appExe
       ? "New-NetFirewallRule -DisplayName 'EVA VPN app' -Group '" + FW_GROUP + "' -Direction Outbound -Action Allow -Program '" + q(appExe) + "' -Profile Any -ErrorAction SilentlyContinue | Out-Null\n"
       : '') +
@@ -511,6 +607,8 @@ module.exports = {
   clearSystemProxy,
   systemProxyState,
   killOrphanCores,
+  rememberCore,
+  forgetCore,
   flushDns,
   repairNetwork,
   runPs,

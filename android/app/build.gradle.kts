@@ -1,7 +1,22 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
 }
+
+/**
+ * Данные для подписи лежат в local.properties, а он не попадает в git.
+ *
+ * Подпись здесь не формальность: Android ставит обновление поверх старой
+ * версии только если обе подписаны одним ключом. Сменить ключ потом нельзя —
+ * иначе придётся удалять приложение вместе со всеми настройками.
+ */
+val signing = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+val hasSigning = signing.getProperty("evaStoreFile")?.let { File(it).exists() } == true
 
 android {
     namespace = "ai.theeva.vpn"
@@ -12,8 +27,8 @@ android {
         // 23 — минимум, под который собран libbox.aar (см. его манифест).
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 14
+        versionName = "0.8.1"
 
         ndk {
             // В libbox.aar сейчас только arm64 — это ~95% телефонов.
@@ -22,10 +37,24 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasSigning) {
+            create("release") {
+                storeFile = file(signing.getProperty("evaStoreFile"))
+                storePassword = signing.getProperty("evaStorePassword")
+                keyAlias = signing.getProperty("evaKeyAlias")
+                keyPassword = signing.getProperty("evaKeyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            // Ядро зовётся из native через gomobile-обёртку; сокращение
+            // имён сломало бы связку молча, уже на телефоне.
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            if (hasSigning) signingConfig = signingConfigs.getByName("release")
         }
     }
 
@@ -39,7 +68,9 @@ android {
     }
 
     buildFeatures {
-        viewBinding = true
+        // номер версии читается из кода — его показывают в настройках
+        // и с ним же сравнивается последний релиз на GitHub
+        buildConfig = true
     }
 
     packaging {
@@ -63,6 +94,12 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-service:2.8.7")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("com.google.android.material:material:1.12.0")
+
+    // QR: генерация кода для передачи ключа и сканирование чужого.
+    // zxing-android-embedded берёт на себя камеру и разрешения —
+    // писать это на CameraX значило бы втрое больше кода ради того же.
+    implementation("com.google.zxing:core:3.5.3")
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // Проверки на JVM. Настоящая org.json нужна потому, что в android.jar
     // лежит заглушка, которая бросает исключение на любой вызов, —

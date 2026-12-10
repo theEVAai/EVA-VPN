@@ -105,3 +105,72 @@ struct HeartView: View {
         .animation(.easeInOut(duration: 0.35), value: connected)
     }
 }
+
+/* ---------------------------------------------------------------------- */
+/* Общие куски экранов                                                     */
+/* ---------------------------------------------------------------------- */
+
+extension View {
+    /// Поле ввода в фирменном стиле: тёмная панель с тонкой рамкой.
+    /// Автозамена и заглавные буквы выключены: сюда вводят почту, коды и
+    /// адреса, которые они только портят.
+    func evaInput() -> some View {
+        self
+            .font(.system(size: 13, design: .monospaced))
+            .foregroundColor(Eva.cream)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .padding(10)
+            .background(Eva.panel)
+            .overlay(Rectangle().stroke(Eva.line, lineWidth: 1))
+    }
+
+    /// Рамка-панель вокруг группы строк.
+    func evaPanel() -> some View {
+        self
+            .background(Eva.panel)
+            .overlay(Rectangle().stroke(Eva.line, lineWidth: 1))
+    }
+}
+
+/// Заголовок экрана.
+struct EvaTitle: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 17, weight: .bold, design: .monospaced))
+            .foregroundColor(Eva.cream)
+    }
+}
+
+/// Подпись раздела в духе «// добавленные».
+struct EvaSection: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text("// " + text)
+            .font(.system(size: 11, design: .monospaced))
+            .foregroundColor(Eva.creamDim)
+            .padding(.top, 6)
+    }
+}
+
+/// Пояснение мелким шрифтом.
+struct EvaHint: View {
+    let text: String
+    var color: Color = Eva.creamDim
+    init(_ text: String, color: Color = Eva.creamDim) {
+        self.text = text
+        self.color = color
+    }
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 12))
+            .foregroundColor(color)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}

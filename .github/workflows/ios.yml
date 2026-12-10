@@ -2,6 +2,11 @@ name: iOS IPA
 
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: 'Upload the unsigned IPA as a 3-day artifact (the repository is public: anyone can download it)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -42,6 +47,19 @@ jobs:
         run: |
           set -o pipefail
           bash ios/build.sh --ipa 2>&1 | tee "$RUNNER_TEMP/eva-ios-build.log"
+      # Выключено по умолчанию: артефакты публичного репозитория скачать может
+      # любой. Секретов в IPA нет (ключи и сессия кабинета живут на телефоне),
+      # но выкладывать сборку или нет — решение владельца на каждый запуск.
+      - name: Upload unsigned IPA
+        if: success() && inputs.upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: eva-vpn-ios-unsigned
+          path: |
+            dist/ios/EVA-VPN-*-iOS-unsigned.ipa
+            dist/ios/EVA-VPN-*-iOS-unsigned.ipa.sha256
+          if-no-files-found: error
+          retention-days: 3
       - name: Cache compiled libbox
         if: always() && steps.libbox.outputs.cache-hit != 'true' && hashFiles('ios/Libbox.xcframework/Info.plist') != ''
         uses: actions/cache/save@v4

@@ -5,6 +5,8 @@ import ai.theeva.vpn.core.RuleAction
 import ai.theeva.vpn.core.RuleModules
 import ai.theeva.vpn.core.Store
 import ai.theeva.vpn.core.UserRule
+import ai.theeva.vpn.ui.EvaScreenActivity
+import ai.theeva.vpn.ui.Messages
 import ai.theeva.vpn.ui.Ui
 import android.os.Bundle
 import android.text.Editable
@@ -12,8 +14,6 @@ import android.text.TextWatcher
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
 
 /**
  * Правила: готовые наборы и свои.
@@ -23,7 +23,11 @@ import androidx.appcompat.app.AppCompatActivity
  * как в Clash, приложение само определяет, что введено, и пишет об этом
  * обычными словами прямо под полем — до того, как правило будет добавлено.
  */
-class RulesActivity : AppCompatActivity() {
+class RulesActivity : EvaScreenActivity() {
+
+    override val screenTitle: String
+        get() = getString(R.string.rules_title)
+
 
     private lateinit var store: Store
     private lateinit var modulesCard: LinearLayout
@@ -33,10 +37,7 @@ class RulesActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         store = Store(this)
 
-        val (scroll, column) = Ui.screen(this)
-        setContentView(scroll)
-
-        column.addView(Ui.title(this, getString(R.string.rules_title)))
+        val column = content
 
         /* ---------------- готовые наборы ---------------- */
         column.addView(Ui.label(this, getString(R.string.rules_modules)))
@@ -59,7 +60,7 @@ class RulesActivity : AppCompatActivity() {
         input.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) {
                 val text = s?.toString().orEmpty()
-                understood.text = if (text.isBlank()) "" else Patterns.understand(text).explanation
+                understood.text = if (text.isBlank()) "" else Messages.meaning(this@RulesActivity, Patterns.understand(text))
             }
 
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -68,7 +69,7 @@ class RulesActivity : AppCompatActivity() {
 
         val actions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (action in listOf(RuleAction.PROXY, RuleAction.DIRECT, RuleAction.REJECT)) {
-            val button = Ui.ghost(this, Patterns.actionTitle(action))
+            val button = Ui.ghost(this, Messages.action(this, action))
             button.textSize = 10.5f
             button.setOnClickListener {
                 val text = input.text.toString().trim()
@@ -104,18 +105,18 @@ class RulesActivity : AppCompatActivity() {
         RuleModules.ALL.forEachIndexed { index, module ->
             if (index > 0) modulesCard.addView(Ui.divider(this))
 
-            val box = Ui.check(this, "", enabled.contains(module.key))
-            box.setOnCheckedChangeListener { _, checked ->
-                store.setModuleEnabled(module.key, checked)
-            }
-
+            val (name, hint) = Messages.module(this, module.key)
             val title = buildString {
-                append(module.title)
+                append(name)
                 append("  ·  ")
-                append(Patterns.actionTitle(module.action))
-                module.badge?.let { append("  ·  ").append(it) }
+                append(Messages.action(this@RulesActivity, module.action))
+                if (module.required) append("  ·  ").append(getString(R.string.module_required))
             }
-            modulesCard.addView(Ui.row(this, title, module.hint, box))
+            modulesCard.addView(
+                Ui.toggleRow(this, title, hint, enabled.contains(module.key)) { checked ->
+                    store.setModuleEnabled(module.key, checked)
+                }
+            )
         }
     }
 
@@ -138,10 +139,8 @@ class RulesActivity : AppCompatActivity() {
             }
 
             val understood = Patterns.understand(rule.pattern)
-            val title = Patterns.actionTitle(rule.action) + ": " + rule.pattern
-            rulesCard.addView(Ui.row(this, title, understood.explanation, remove))
+            val title = Messages.action(this, rule.action) + ": " + rule.pattern
+            rulesCard.addView(Ui.row(this, title, Messages.meaning(this, understood), remove))
         }
     }
-
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
 }

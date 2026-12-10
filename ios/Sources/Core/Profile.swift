@@ -87,13 +87,64 @@ enum Keys {
             .replacingOccurrences(of: "]", with: "")
     }
 
-    /// Параметры запроса. Значения уже раскодированы.
+    /// Разбор ссылки, переживающий русское имя после «#».
+    ///
+    /// Сайт кодирует имя ключа, а вот ключи, вставленные руками, часто
+    /// приходят с «VPN Хельсинки» как есть. iOS 17 такое сам кодирует, а
+    /// iOS 16 (наш минимум) возвращает nil — и ключ, работающий на
+    /// компьютере, на телефоне «не разбирается». Поэтому при отказе
+    /// докодируем только недопустимые символы, не трогая уже закодированные.
+    private static func components(_ url: String) -> URLComponents? {
+        if let c = URLComponents(string: url) { return c }
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.insert(charactersIn: "%#[]")
+        guard let fixed = url.addingPercentEncoding(withAllowedCharacters: allowed) else { return nil }
+        return URLComponents(string: fixed)
+    }
+
+    /// Параметры запроса. Значения уже раскодированы, «+» читается как
+    /// пробел — так же, как URLSearchParams на компьютере и разбор на
+    /// Android; URLComponents сам этого не делает.
     private static func query(_ c: URLComponents) -> [String: String] {
         var out: [String: String] = [:]
-        for item in c.queryItems ?? [] {
-            out[item.name] = item.value ?? ""
+        for item in c.percentEncodedQueryItems ?? [] {
+            let raw = (item.value ?? "").replacingOccurrences(of: "+", with: "%20")
+            out[item.name] = raw.removingPercentEncoding ?? raw
         }
         return out
+    }
+
+    /// Значение параметра или nil, если его нет или оно пустое.
+    ///
+    /// Панель пишет пустые параметры («sni=&fp=»), и на компьютере они
+    /// уходят в запасное значение (`||` в parse.js). Через `??` пустая
+    /// строка проходила бы как настоящая: пустой отпечаток, пустое имя
+    /// сервера для TLS.
+    private static func param(_ q: [String: String], _ key: String) -> String? {
+        guard let v = q[key], !v.isEmpty else { return nil }
+        return v
+    }
+
+    /// flow ключа VLESS в том виде, который понимает ядро.
+    ///
+    /// Сайт ставит Vision всем ключам VLESS по TCP (TLS и REALITY), и сервер
+    /// отвергает клиента без flow — поэтому терять его нельзя. Вариант
+    /// «-udp443» бывает у клиентов, заведённых в панели раньше: это
+    /// настройка самого клиента Xray (пускать ли QUIC), серверу уходит тот
+    /// же xtls-rprx-vision, а sing-box 1.13 знает только его и с суффиксом
+    /// не запускается вовсе. Остальное ядро тоже не примет, и лучше сказать
+    /// об этом при добавлении ключа, чем молчащим туннелем.
+    static func normalizedFlow(_ raw: String?) throws -> String {
+        let flow = (raw ?? "").trimmingCharacters(in: .whitespaces).lowercased()
+        switch flow {
+        case "", "none":
+            return ""
+        case "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+            return "xtls-rprx-vision"
+        default:
+            throw ParseError(message: L10n.t("Режим flow «\(flow)» не поддерживается ядром EVA. Нужен xtls-rprx-vision или ключ без flow.",
+                                             "Flow “\(flow)” is not supported by the EVA core. Use xtls-rprx-vision or a key without flow."))
+        }
     }
 
     /* ------------------------------------------------------------------ */
@@ -108,7 +159,7 @@ enum Keys {
         switch type {
         case "", "tcp", "raw":
             if let header = q["headerType"], !header.isEmpty, header != "none" {
-                throw ParseError(message: "Маскировка TCP не поддерживается. Нужен ключ TCP/Reality без headerType.")
+                throw ParseError(message: L10n.t("Маскировка TCP не поддерживается. Нужен ключ TCP/Reality без headerType.", "TCP header obfuscation is not supported. Use a TCP/Reality key without headerType."))
             }
             return nil
 
@@ -121,7 +172,7 @@ enum Keys {
             let ed = num(q["ed"], 0)
             if ed != 0 {
                 t["max_early_data"] = .int(ed)
-                t["early_data_header_name"] = .string(q["eh"] ?? "Sec-WebSocket-Protocol")
+                t["early_data_header_name"] = .string(param(q, "eh") ?? "Sec-WebSocket-Protocol")
             }
             return .object(t)
 
@@ -134,7 +185,7 @@ enum Keys {
             return .object(t)
 
         case "grpc":
-            let name = q["serviceName"] ?? q["servicename"] ?? path
+            let name = param(q, "serviceName") ?? param(q, "servicename") ?? path
             return .object(["type": .string("grpc"), "service_name": .string(name)])
 
         case "http", "h2":
@@ -151,19 +202,21 @@ enum Keys {
             return .object(t)
 
         default:
-            throw ParseError(message: "Транспорт ключа не поддерживается ядром EVA (TCP, WS, gRPC, HTTP, HTTPUpgrade). XHTTP требует другого ядра.")
+            throw ParseError(message: L10n.t("Транспорт ключа не поддерживается ядром EVA (TCP, WS, gRPC, HTTP, HTTPUpgrade). XHTTP требует другого ядра.", "The key transport is not supported by the EVA core (TCP, WS, gRPC, HTTP, HTTPUpgrade). XHTTP needs a different core."))
         }
     }
 
     private static func buildTLS(_ q: [String: String], defaultSNI: String, forceTLS: Bool) throws -> JSONValue? {
-        let security = (q["security"] ?? (forceTLS ? "tls" : "none")).lowercased()
-        if security == "none" || security.isEmpty { return nil }
+        let security = (param(q, "security") ?? (forceTLS ? "tls" : "none")).lowercased()
+        if security == "none" { return nil }
         guard ["tls", "reality"].contains(security) else {
-            throw ParseError(message: "Неподдерживаемая защита соединения в ключе.")
+            throw ParseError(message: L10n.t("Неподдерживаемая защита соединения в ключе.", "The key uses an unsupported connection security."))
         }
 
-        let sni = q["sni"] ?? q["peer"] ?? defaultSNI
-        let fp = q["fp"] ?? "chrome"
+        // Ключи с сайта (TLS и REALITY) всегда несут sni и fp; запасные
+        // значения — для ключей, вставленных руками
+        let sni = param(q, "sni") ?? param(q, "peer") ?? defaultSNI
+        let fp = param(q, "fp") ?? "firefox"
 
         var tls: [String: JSONValue] = [
             "enabled": .bool(true),
@@ -172,17 +225,21 @@ enum Keys {
         ]
         if !sni.isEmpty { tls["server_name"] = .string(sni) }
 
-        if let alpnRaw = q["alpn"], !alpnRaw.isEmpty {
-            let alpn = alpnRaw.split(separator: ",").map {
-                JSONValue.string($0.trimmingCharacters(in: .whitespaces))
-            }
-            tls["alpn"] = .array(alpn)
+        if let alpnRaw = param(q, "alpn") {
+            let alpn = alpnRaw.split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+                .map { JSONValue.string($0) }
+            if !alpn.isEmpty { tls["alpn"] = .array(alpn) }
         }
 
         if security == "reality" {
+            guard let publicKey = param(q, "pbk") else {
+                throw ParseError(message: L10n.t("В ключе REALITY нет открытого ключа сервера (pbk).", "The REALITY key has no server public key (pbk)."))
+            }
             tls["reality"] = .object([
                 "enabled": .bool(true),
-                "public_key": .string(q["pbk"] ?? ""),
+                "public_key": .string(publicKey),
                 "short_id": .string(q["sid"] ?? "")
             ])
         }
@@ -194,15 +251,15 @@ enum Keys {
     /* ------------------------------------------------------------------ */
 
     private static func parseVless(_ url: String) throws -> Profile {
-        guard let c = URLComponents(string: url) else { throw ParseError(message: "vless: не разобрать ссылку") }
+        guard let c = components(url) else { throw ParseError(message: L10n.t("vless: не разобрать ссылку", "vless: cannot parse the link")) }
         let q = query(c)
-        if let encryption = q["encryption"], !encryption.isEmpty, encryption != "none" {
-            throw ParseError(message: "VLESS Encryption не поддерживается ядром EVA. Нужен ключ с encryption=none.")
+        if let encryption = param(q, "encryption"), encryption != "none" {
+            throw ParseError(message: L10n.t("VLESS Encryption не поддерживается ядром EVA. Нужен ключ с encryption=none.", "VLESS Encryption is not supported by the EVA core. Use a key with encryption=none."))
         }
         let server = host(c)
         let uuid = dec(c.percentEncodedUser)
         if uuid.isEmpty || server.isEmpty {
-            throw ParseError(message: "vless: не хватает UUID или адреса")
+            throw ParseError(message: L10n.t("vless: не хватает UUID или адреса", "vless: missing UUID or address"))
         }
         return Profile(
             id: newId(),
@@ -211,9 +268,9 @@ enum Keys {
             server: server,
             port: c.port ?? 443,
             uuid: uuid,
-            flow: q["flow"] ?? "",
+            flow: try normalizedFlow(q["flow"]),
             tls: try buildTLS(q, defaultSNI: server, forceTLS: false),
-            transport: try buildTransport(q["type"] ?? "tcp", q),
+            transport: try buildTransport(param(q, "type") ?? "tcp", q),
             link: url
         )
     }
@@ -222,7 +279,7 @@ enum Keys {
         let body = String(url.dropFirst("vmess://".count))
         guard let data = b64decode(body).data(using: .utf8),
               let raw = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ParseError(message: "vmess: не удалось разобрать ссылку")
+            throw ParseError(message: L10n.t("vmess: не удалось разобрать ссылку", "vmess: cannot parse the link"))
         }
 
         func str(_ key: String) -> String {
@@ -258,7 +315,7 @@ enum Keys {
     }
 
     private static func parseTrojan(_ url: String) throws -> Profile {
-        guard let c = URLComponents(string: url) else { throw ParseError(message: "trojan: не разобрать ссылку") }
+        guard let c = components(url) else { throw ParseError(message: L10n.t("trojan: не разобрать ссылку", "trojan: cannot parse the link")) }
         let q = query(c)
         let server = host(c)
         return Profile(
@@ -269,7 +326,7 @@ enum Keys {
             port: c.port ?? 443,
             password: dec(c.percentEncodedUser),
             tls: try buildTLS(q, defaultSNI: server, forceTLS: true),
-            transport: try buildTransport(q["type"] ?? "tcp", q),
+            transport: try buildTransport(param(q, "type") ?? "tcp", q),
             link: url
         )
     }
@@ -293,13 +350,13 @@ enum Keys {
 
         func split(creds: String, hostPart: String) throws {
             guard let colon = creds.firstIndex(of: ":") else {
-                throw ParseError(message: "ss: не удалось разобрать ссылку")
+                throw ParseError(message: L10n.t("ss: не удалось разобрать ссылку", "ss: cannot parse the link"))
             }
             method = String(creds[..<colon])
             password = String(creds[creds.index(after: colon)...])
 
             guard let hi = hostPart.lastIndex(of: ":") else {
-                throw ParseError(message: "ss: не удалось разобрать ссылку")
+                throw ParseError(message: L10n.t("ss: не удалось разобрать ссылку", "ss: cannot parse the link"))
             }
             server = String(hostPart[..<hi])
                 .replacingOccurrences(of: "[", with: "")
@@ -315,13 +372,13 @@ enum Keys {
         } else {
             let decoded = b64decode(rest)
             guard let at = decoded.lastIndex(of: "@") else {
-                throw ParseError(message: "ss: не удалось разобрать ссылку")
+                throw ParseError(message: L10n.t("ss: не удалось разобрать ссылку", "ss: cannot parse the link"))
             }
             try split(creds: String(decoded[..<at]),
                       hostPart: String(decoded[decoded.index(after: at)...]))
         }
 
-        if server.isEmpty { throw ParseError(message: "ss: не удалось разобрать ссылку") }
+        if server.isEmpty { throw ParseError(message: L10n.t("ss: не удалось разобрать ссылку", "ss: cannot parse the link")) }
         return Profile(
             id: newId(),
             type: "shadowsocks",
@@ -338,21 +395,21 @@ enum Keys {
         let normalized = url.hasPrefix("hy2://")
             ? "hysteria2://" + String(url.dropFirst("hy2://".count))
             : url
-        guard let c = URLComponents(string: normalized) else {
-            throw ParseError(message: "hysteria2: не разобрать ссылку")
+        guard let c = components(normalized) else {
+            throw ParseError(message: L10n.t("hysteria2: не разобрать ссылку", "hysteria2: cannot parse the link"))
         }
         let q = query(c)
         let server = host(c)
 
         var alpn: [JSONValue] = []
-        for part in (q["alpn"] ?? "h3").split(separator: ",") {
+        for part in (param(q, "alpn") ?? "h3").split(separator: ",") {
             let value = part.trimmingCharacters(in: .whitespaces)
             if !value.isEmpty { alpn.append(.string(value)) }
         }
 
         let tls: JSONValue = .object([
             "enabled": .bool(true),
-            "server_name": .string(q["sni"] ?? server),
+            "server_name": .string(param(q, "sni") ?? server),
             "insecure": .bool(q["insecure"] == "1"),
             "alpn": .array(alpn)
         ])

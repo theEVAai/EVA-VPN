@@ -1,6 +1,7 @@
 package ai.theeva.vpn
 
 import ai.theeva.vpn.core.Store
+import ai.theeva.vpn.ui.EvaScreenActivity
 import ai.theeva.vpn.ui.Ui
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
@@ -8,7 +9,6 @@ import android.os.Bundle
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
-import androidx.appcompat.app.AppCompatActivity
 import java.util.concurrent.Executors
 
 /**
@@ -19,7 +19,11 @@ import java.util.concurrent.Executors
  * или не пускать их в туннель. Поэтому здесь список пакетов, а не правил:
  * он передаётся ядру при запуске и применяется самим Android.
  */
-class AppsActivity : AppCompatActivity() {
+class AppsActivity : EvaScreenActivity() {
+
+    override val screenTitle: String
+        get() = getString(R.string.apps_title)
+
 
     private lateinit var store: Store
     private lateinit var listCard: LinearLayout
@@ -32,10 +36,7 @@ class AppsActivity : AppCompatActivity() {
         store = Store(this)
         selected.addAll(store.splitApps())
 
-        val (scroll, column) = Ui.screen(this)
-        setContentView(scroll)
-
-        column.addView(Ui.title(this, getString(R.string.apps_title)))
+        val column = content
         column.addView(Ui.hint(this, getString(R.string.apps_hint)))
 
         /* ---------------- режим ---------------- */
@@ -62,10 +63,10 @@ class AppsActivity : AppCompatActivity() {
         }
         column.addView(group)
 
-        column.addView(Ui.label(this, "// программы"))
+        column.addView(Ui.label(this, getString(R.string.apps_list_label)))
         listCard = Ui.card(this)
         column.addView(listCard)
-        listCard.addView(Ui.row(this, "Загружаю список…", null, null))
+        listCard.addView(Ui.row(this, getString(R.string.apps_loading), null, null))
 
         loadApps()
     }
@@ -106,18 +107,18 @@ class AppsActivity : AppCompatActivity() {
     private fun renderApps(apps: List<Pair<String, String>>) {
         listCard.removeAllViews()
         if (apps.isEmpty()) {
-            listCard.addView(Ui.row(this, "Ничего не нашлось", null, null))
+            listCard.addView(Ui.row(this, getString(R.string.apps_none), null, null))
             return
         }
 
         apps.forEachIndexed { index, (pkg, label) ->
             if (index > 0) listCard.addView(Ui.divider(this))
-            val box = Ui.check(this, "", selected.contains(pkg))
-            box.setOnCheckedChangeListener { _, checked ->
-                if (checked) selected.add(pkg) else selected.remove(pkg)
-                store.setSplitApps(selected)
-            }
-            listCard.addView(Ui.row(this, label, pkg, box))
+            listCard.addView(
+                Ui.toggleRow(this, label, pkg, selected.contains(pkg)) { checked ->
+                    if (checked) selected.add(pkg) else selected.remove(pkg)
+                    store.setSplitApps(selected)
+                }
+            )
         }
     }
 }

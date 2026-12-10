@@ -69,8 +69,13 @@ function buildTransport(net, q) {
       if (host) t.host = host.split(',').map((s) => s.trim()).filter(Boolean);
       return t;
     }
+    case 'xhttp':
+    case 'splithttp':
+      // sing-box такого транспорта не знает — ключ поведёт ядро Xray (xray.js).
+      // Пометка нужна, чтобы ключ импортировался, а не отвергался на входе.
+      return { type: 'xhttp', path: path || '/' };
     default:
-      throw new Error('Транспорт этого ключа не поддерживается ядром EVA (TCP, WS, gRPC, HTTP, HTTPUpgrade). В том числе XHTTP требует другого ядра.');
+      throw new Error('Транспорт этого ключа не поддерживается ядром EVA (TCP, WS, gRPC, HTTP, HTTPUpgrade, XHTTP).');
   }
 }
 
@@ -79,7 +84,7 @@ function buildTls(q, defaultSni, forceTls) {
   if (security === 'none' || security === '') return null;
   if (!['tls', 'reality'].includes(security)) throw new Error('Неподдерживаемая защита соединения в ключе');
   const sni = q.get('sni') || q.get('peer') || defaultSni || '';
-  const fp = q.get('fp') || 'chrome';
+  const fp = q.get('fp') || 'firefox';
   const alpnRaw = q.get('alpn') || '';
   const tls = {
     enabled: true,
@@ -101,9 +106,6 @@ function buildTls(q, defaultSni, forceTls) {
 function parseVless(url) {
   const u = new URL(url);
   const q = u.searchParams;
-  if (q.get('encryption') && q.get('encryption') !== 'none') {
-    throw new Error('VLESS Encryption из этого ключа не поддерживается ядром EVA. Нужен совместимый ключ с encryption=none.');
-  }
   const p = {
     id: newId(),
     type: 'vless',
@@ -112,6 +114,8 @@ function parseVless(url) {
     port: num(u.port, 443),
     uuid: decodeURIComponent(u.username || ''),
     flow: q.get('flow') || '',
+    // VLESS Encryption умеет только Xray; sing-box такой ключ не соберёт (config.js)
+    encryption: q.get('encryption') && q.get('encryption') !== 'none' ? q.get('encryption') : '',
     tls: buildTls(q, u.hostname, false),
     transport: buildTransport(q.get('type') || 'tcp', q),
     link: url

@@ -51,8 +51,6 @@ data class Profile(
     val keyId: String get() = uuid.ifEmpty { password.ifEmpty { server } }
 }
 
-/** Ошибка разбора одной строки: показывается человеку как есть. */
-class ParseError(message: String) : Exception(message)
 
 object Keys {
 
@@ -88,7 +86,7 @@ object Keys {
 
     private fun dec(s: String?): String =
         if (s.isNullOrEmpty()) "" else try {
-            URLDecoder.decode(s, "UTF-8")
+            URLDecoder.decode(s.replace("+", "%2B"), "UTF-8")
         } catch (e: Exception) {
             s
         }
@@ -100,7 +98,7 @@ object Keys {
         for (part in raw.split('&')) {
             if (part.isEmpty()) continue
             val i = part.indexOf('=')
-            if (i < 0) out[part] = "" else out[part.substring(0, i)] = dec(part.substring(i + 1))
+            if (i < 0) out[part] = "" else out[part.substring(0, i)] = dec(part.substring(i + 1).replace("+", " "))
         }
         return out
     }
@@ -117,7 +115,12 @@ object Keys {
         val path = q["path"] ?: ""
         val h = q["host"] ?: ""
         return when (type) {
-            "", "tcp", "raw" -> null
+            "", "tcp", "raw" -> {
+                if (!q["headerType"].isNullOrEmpty() && q["headerType"] != "none") {
+                    throw Failure(Reason.KEY_TCP_HEADER)
+                }
+                null
+            }
 
             "ws" -> {
                 val t = JSONObject()
@@ -159,16 +162,17 @@ object Keys {
                 Transport(t)
             }
 
-            else -> null
+            else -> throw Failure(Reason.KEY_TRANSPORT)
         }
     }
 
     private fun buildTls(q: Map<String, String>, defaultSni: String, forceTls: Boolean): Tls? {
         val security = (q["security"] ?: if (forceTls) "tls" else "none").lowercase()
         if (security == "none" || security.isEmpty()) return null
+        if (security !in listOf("tls", "reality")) throw Failure(Reason.KEY_SECURITY)
 
         val sni = q["sni"] ?: q["peer"] ?: defaultSni
-        val fp = q["fp"] ?: "chrome"
+        val fp = q["fp"] ?: "firefox"
 
         val tls = JSONObject()
         tls.put("enabled", true)
@@ -202,9 +206,12 @@ object Keys {
     private fun parseVless(url: String): Profile {
         val u = URI(url)
         val q = query(u)
+        if (!q["encryption"].isNullOrEmpty() && q["encryption"] != "none") {
+            throw Failure(Reason.KEY_VLESS_ENCRYPTION)
+        }
         val server = host(u)
-        val uuid = dec(u.userInfo ?: "")
-        if (uuid.isEmpty() || server.isEmpty()) throw ParseError("vless: не хватает UUID или адреса")
+        val uuid = dec(u.rawUserInfo ?: "")
+        if (uuid.isEmpty() || server.isEmpty()) throw Failure(Reason.KEY_BROKEN, "vless")
         return Profile(
             id = newId(),
             type = "vless",
@@ -224,7 +231,7 @@ object Keys {
         val j = try {
             JSONObject(b64decode(body))
         } catch (e: Exception) {
-            throw ParseError("vmess: не удалось разобрать ссылку")
+            throw Failure(Reason.KEY_BROKEN, "vmess")
         }
         val q = HashMap<String, String>()
         q["type"] = j.optString("net", "tcp")
@@ -265,7 +272,7 @@ object Keys {
             name = dec(u.rawFragment).ifEmpty { server },
             server = server,
             port = if (u.port > 0) u.port else 443,
-            password = dec(u.userInfo ?: ""),
+            password = dec(u.rawUserInfo ?: ""),
             tls = buildTls(q, server, true),
             transport = buildTransport(q["type"] ?: "tcp", q),
             link = url
@@ -295,30 +302,30 @@ object Keys {
             val hostPart = rest.substring(at + 1)
             val creds = if (userPart.contains(':')) dec(userPart) else b64decode(userPart)
             val ci = creds.indexOf(':')
-            if (ci < 0) throw ParseError("ss: не удалось разобрать ссылку")
+            if (ci < 0) throw Failure(Reason.KEY_BROKEN, "ss")
             method = creds.substring(0, ci)
             password = creds.substring(ci + 1)
             val hi = hostPart.lastIndexOf(':')
-            if (hi < 0) throw ParseError("ss: не удалось разобрать ссылку")
+            if (hi < 0) throw Failure(Reason.KEY_BROKEN, "ss")
             server = hostPart.substring(0, hi).removePrefix("[").removeSuffix("]")
             port = num(hostPart.substring(hi + 1), 443)
         } else {
             val decoded = b64decode(rest)
             val at = decoded.lastIndexOf('@')
-            if (at < 0) throw ParseError("ss: не удалось разобрать ссылку")
+            if (at < 0) throw Failure(Reason.KEY_BROKEN, "ss")
             val creds = decoded.substring(0, at)
             val hostPart = decoded.substring(at + 1)
             val ci = creds.indexOf(':')
-            if (ci < 0) throw ParseError("ss: не удалось разобрать ссылку")
+            if (ci < 0) throw Failure(Reason.KEY_BROKEN, "ss")
             method = creds.substring(0, ci)
             password = creds.substring(ci + 1)
             val hi = hostPart.lastIndexOf(':')
-            if (hi < 0) throw ParseError("ss: не удалось разобрать ссылку")
+            if (hi < 0) throw Failure(Reason.KEY_BROKEN, "ss")
             server = hostPart.substring(0, hi).removePrefix("[").removeSuffix("]")
             port = num(hostPart.substring(hi + 1), 443)
         }
 
-        if (server.isEmpty()) throw ParseError("ss: не удалось разобрать ссылку")
+        if (server.isEmpty()) throw Failure(Reason.KEY_BROKEN, "ss")
         return Profile(
             id = newId(),
             type = "shadowsocks",
@@ -351,7 +358,7 @@ object Keys {
             name = dec(u.rawFragment).ifEmpty { server },
             server = server,
             port = if (u.port > 0) u.port else 443,
-            password = dec(u.userInfo ?: "").ifEmpty { q["password"] ?: "" },
+            password = dec(u.rawUserInfo ?: "").ifEmpty { q["password"] ?: "" },
             tls = Tls(tls),
             obfsType = q["obfs"] ?: "",
             obfsPassword = q["obfs-password"] ?: "",
@@ -363,7 +370,7 @@ object Keys {
     /* Точки входа                                                         */
     /* ------------------------------------------------------------------ */
 
-    /** Одна ссылка -> профиль. Бросает ParseError с человеческим текстом. */
+    /** Одна ссылка -> профиль. Бросает Failure с причиной отказа. */
     fun parseLink(raw: String): Profile? {
         val line = raw.trim()
         if (line.isEmpty()) return null
@@ -391,15 +398,17 @@ object Keys {
         }
 
         val out = ArrayList<Profile>()
+        var firstError: Exception? = null
         for (line in body.split('\n', '\r')) {
             val s = line.trim()
             if (s.isEmpty()) continue
             try {
                 parseLink(s)?.let { out.add(it) }
             } catch (e: Exception) {
-                // одна битая строка не должна ронять всю подписку
+                if (firstError == null) firstError = e
             }
         }
+        if (out.isEmpty()) firstError?.let { throw it }
         return out
     }
 }
