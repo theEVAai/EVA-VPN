@@ -11,7 +11,7 @@ const parse = require('./parse');
 const netfix = require('./netfix');
 const { MODULES } = require('./rules');
 const { normalizeDomains } = require('./domain-rules');
-const { Site } = require('./site');
+const { Site, BASE: SITE_BASE } = require('./site');
 const { LogFile } = require('./logfile');
 const autostart = require('./autostart');
 // словарь живёт рядом с окном: там он подключается тегом script, здесь — require
@@ -19,6 +19,7 @@ const i18n = require('../renderer/i18n');
 const t = i18n.t;
 const { Updater } = require('./updater');
 const elevation = require('./elevation');
+const ping = require('./ping');
 
 const isDev = !app.isPackaged;
 const ROOT = path.join(__dirname, '..', '..');
@@ -235,6 +236,7 @@ function snapshot() {
       badge: m.badge ? t(m.badge) : null
     })),
     site: { authorized: Boolean(site && site.authorized) },
+    accountSubIds: accountSubIds(),
     update: updater ? updater.snapshot() : null,
     justUpdated
   };
@@ -628,6 +630,20 @@ async function syncAccountExits(me) {
 /* ------------------------------------------------------------------ */
 
 /**
+ * Подписки из личного кабинета — те, чья ссылка ведёт на наш сайт (новый адрес
+ * или старый vpn.theeva.ai). Их серверы окно показывает как «ваши», всё
+ * остальное — как свои ключи человека (владелец 11.12: «в ключах и подписках
+ * в основном ключи из личного кабинета»).
+ */
+function accountSubIds() {
+  const hosts = new Set(['panda.theeva.ai', 'vpn.theeva.ai']);
+  try { hosts.add(new URL(store.settings.siteBase || SITE_BASE).host); } catch { /* кривой адрес в настройках */ }
+  return store.data.subs
+    .filter((sub) => { try { return hosts.has(new URL(sub.url).host); } catch { return false; } })
+    .map((sub) => sub.id);
+}
+
+/**
  * Сайт выдаёт по одному ключу на платформу, поэтому в приложении он тоже
  * один: старый заменяется новым, но цвет и выбор пользователя сохраняются.
  */
@@ -836,6 +852,9 @@ function registerIpc() {
     store.setProfileColor(id, hex);
     return snapshot();
   });
+
+  // Пинг всех ключей для списка серверов на главном (ping.js)
+  ipcMain.handle('keys:pings', () => ping.pingProfiles(store.profiles, core));
 
   ipcMain.handle('keys:copy', (_e, id) => {
     const p = store.profiles.find((x) => x.id === id) || store.activeProfile();
@@ -1084,19 +1103,6 @@ function registerIpc() {
     }
   });
 
-  ipcMain.handle('site:switch', async (_e, choice) => {
-    if (!site.authorized) return { ok: false, error: t('Не выполнен вход') };
-    try {
-      await site.switchServer(choice, 'PC');
-      const key = await site.keys('PC');
-      const profile = await importSiteKey(key);
-      if (intended || core.state === 'running' || core.starting) await doConnect();
-      return { ok: true, name: profile ? profile.name : '' };
-    } catch (e) {
-      return { ok: false, error: e.message };
-    }
-  });
-
   ipcMain.handle('vpn:reapply', async () => {
     if (core.state !== 'running') {
       pendingRestart = false;
@@ -1170,7 +1176,8 @@ if (!instanceLock) {
     });
     core.on('notice', (text) => send('toast', { text, kind: 'err' }));
     core.on('stats', (s) => send('stats', s));
-    core.on('ping', (p) => send('ping', p));
+    // Проверка ядра — три круга до сервера, в окне — один (ping.js)
+    core.on('ping', (p) => send('ping', { delay: ping.fromUrlTest(p.delay) }));
     core.on('log', (l) => send('log', l));
 
     adminRights = await netfix.isAdmin();

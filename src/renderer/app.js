@@ -159,7 +159,12 @@ function closePalette() {
 /* Отрисовка состояния                                                 */
 /* ------------------------------------------------------------------ */
 
+let lastShape = '';
+
 function render(s) {
+  const shape = s.state + '|' + s.profiles.length;
+  if (lastShape && shape !== lastShape && (s.state === 'running' || s.state === 'stopped')) setTimeout(refreshPings, 1500);
+  lastShape = shape;
   state = s;
   if (s.lang && s.lang !== lang) applyLang(s.lang);
   const running = s.state === 'running';
@@ -173,16 +178,26 @@ function render(s) {
   document.body.classList.toggle('locked', locked);
 
   $('statusText').textContent = busy
-    ? (s.state === 'starting' ? t('ПОДКЛЮЧЕНИЕ') : t('ОТКЛЮЧЕНИЕ'))
+    ? (s.state === 'starting' ? t('Подключение') : t('Отключение'))
     : running
-      ? t('ЗАЩИЩЕНО')
+      ? t('Защищено')
       : locked
-        ? t('СЕТЬ ЗАБЛОКИРОВАНА')
-        : t('НЕ ЗАЩИЩЕНО');
+        ? t('Сеть заблокирована')
+        : t('Не защищено');
+
+  // Подпись у ползунка: что случится по нажатию, а на включённом — сколько он работает
+  $('cText').textContent = busy
+    ? (s.state === 'starting' ? t('Подключаюсь…') : t('Отключаюсь…'))
+    : running
+      ? t('Подключено') + (s.uptime ? ' · ' + fmtUptime(s.uptime) : '')
+      : locked
+        ? t('Снять блокировку')
+        : t('Подключиться');
+  $('btnPower').setAttribute('aria-label', running ? t('Выключить VPN') : t('Включить VPN'));
 
   const p = s.profile;
   if (locked) {
-    $('subText').textContent = t('// killswitch держит трафик — нажмите сердце, чтобы снять');
+    $('subText').textContent = t('// защита держит трафик — нажмите сердце внизу, чтобы снять');
   } else if (running && p) {
     $('subText').textContent = '// ' + p.name + ' · ' + (s.mode === 'tun' ? t('туннель') : t('прокси'));
   } else if (p) {
@@ -193,12 +208,14 @@ function render(s) {
 
   // служебная строка
   const guard = [];
-  if (s.settings.killSwitch) guard.push('KILLSWITCH');
-  if (s.settings.vpnPriority) guard.push(t('ПРИОРИТЕТ'));
-  if (s.settings.blockIpv6) guard.push('IPV6 OFF');
-  $('stripMode').textContent = '// ' + (s.settings.mode === 'tun' ? t('туннель') : t('прокси'));
+  if (s.settings.killSwitch) guard.push(t('без утечек'));
+  if (s.settings.vpnPriority) guard.push(t('приоритет'));
+  if (s.settings.blockIpv6) guard.push('ipv6 off');
+  const modeName = s.settings.mode === 'tun' ? t('весь компьютер') : t('прокси');
+  $('stripMode').textContent = '// ' + modeName;
   $('stripGuard').textContent = guard.length ? '// ' + guard.join(' · ') : t('// защита выкл');
   $('stripGuard').classList.toggle('on', running && guard.length > 0);
+  $('modeRow').textContent = modeName + (s.settings.killSwitch ? ' · ' + t('без утечек') : '');
 
   $('applyBar').hidden = !s.pendingRestart;
   $('metrics').hidden = !running;
@@ -210,7 +227,7 @@ function render(s) {
   }
   $('keyVal').textContent = p ? keyIdOf(p) : t('ключ не добавлен');
   $('version').textContent = 'v' + s.version;
-  $('aboutVer').textContent = t('ВЕРСИЯ ') + s.version + ' · SING-BOX';
+  $('aboutVer').textContent = t('Версия ') + s.version + ' · SING-BOX';
   $('keysCount').textContent = s.profiles.length ? s.profiles.length + t(' шт.') : t('нет');
 
   applyColor(p && p.color);
@@ -225,12 +242,13 @@ function render(s) {
   });
 
   renderKeys(s);
+  renderServers(s);
   renderBlocks(s);
   renderSplit(s);
   window.DomainRoutes.render(s);
   renderUpdate(s.update);
   if (s.justUpdated) showThanks(s.justUpdated);
-  if (panelStack.includes('panelAccount')) renderAccount();
+  if (currentTab === 'panelAccount') renderAccount();
 }
 
 /* ------------------------------------------------------------------ */
@@ -239,8 +257,8 @@ function render(s) {
 
 const SPLIT_ROW = {
   off: 'выключено',
-  exclude: 'мимо VPN: ',
-  include: 'через VPN только: '
+  exclude: 'программ мимо VPN: ',
+  include: 'программ через VPN: '
 };
 
 function renderSplit(s) {
@@ -251,8 +269,11 @@ function renderSplit(s) {
     r.checked = r.value === mode;
   });
 
+  // Поиск и фильтр нужны, когда сайтов много; на трёх правилах они только пугают
+  $('domainTools').hidden = (s.settings.domainRules || []).length < 6;
+
   $('splitRow').textContent =
-    t('доменных правил: ') + (s.settings.domainRules || []).filter((rule) => rule.enabled).length +
+    t('сайтов: ') + (s.settings.domainRules || []).filter((rule) => rule.enabled).length +
     (mode !== 'off' && apps.length ? ' · ' + t(SPLIT_ROW[mode]) + apps.length : '');
 
   const box = $('splitList');
@@ -291,13 +312,13 @@ let upd = null;
  * подтверждения. Промежуточные состояния только сообщают, что идёт работа.
  */
 const UPD_BUTTON = {
-  idle:        { text: 'ПРОВЕРИТЬ', on: true },
-  checking:    { text: 'ПРОВЕРЯЮ…', on: false },
-  available:   { text: 'ОБНОВИТЬ', on: true },
-  downloading: { text: 'ПОДОЖДИТЕ…', on: false },
-  ready:       { text: 'ОБНОВИТЬ', on: true },
-  installing:  { text: 'ПОДОЖДИТЕ…', on: false },
-  error:       { text: 'ПОПРОБОВАТЬ СНОВА', on: true }
+  idle:        { text: 'Проверить', on: true },
+  checking:    { text: 'Проверяю…', on: false },
+  available:   { text: 'Обновить', on: true },
+  downloading: { text: 'Подождите…', on: false },
+  ready:       { text: 'Обновить', on: true },
+  installing:  { text: 'Подождите…', on: false },
+  error:       { text: 'Попробовать снова', on: true }
 };
 
 /** Момент запуска окна: по нему решаем, показывать ли полосу проверки. */
@@ -405,7 +426,7 @@ function renderUpdateBar(u) {
 
   btn.hidden = !action;
   if (action) {
-    btn.textContent = action === 'cancel' ? t('ОТМЕНИТЬ') : t('ОБНОВИТЬ');
+    btn.textContent = action === 'cancel' ? t('Отменить') : t('Обновить');
     btn.dataset.act = action;
   }
 
@@ -514,152 +535,100 @@ let linkCode = null;
 
 function accountLinkHtml() {
   return `
-    <div class="group">
-      <div class="glabel">${t('// вход через сайт')}</div>
-      <p class="note">${t('В браузере открылась страница входа. Войдите на сайте как обычно и подтвердите устройство — код там должен совпасть с этим:')}</p>
+    <div class="glabel">${t('// вход через сайт')}</div>
+    <div class="card">
+      <p class="note" style="padding-top:12px">${t('В браузере открылась страница входа. Войдите на сайте как обычно и подтвердите устройство — код там должен совпасть с этим:')}</p>
       <div class="linkcode">${esc(linkCode)}</div>
-      <div class="btnrow" style="padding:8px 10px 10px">
-        <button class="ghost" id="siteLinkCancelBtn">${t('ОТМЕНА')}</button>
-      </div>
-    </div>`;
+    </div>
+    <div class="btnrow"><button class="ghost" id="siteLinkCancelBtn">${t('Отмена')}</button></div>`;
 }
 
 function accountLoginHtml(error) {
   if (linkCode) return accountLinkHtml();
   return `
-    <div class="group">
-      <div class="glabel">${t('// вход в кабинет')}</div>
+    <p class="hint">${t('Войдите тем же логином и паролем, что на сайте, — серверы вашей подписки появятся на главном сами.')}</p>
+    <div class="card">
       <label class="field"><span>${t('Почта')}</span><input type="email" id="siteEmail" spellcheck="false" autocomplete="off" /></label>
       <label class="field"><span>${t('Пароль')}</span><input type="password" id="sitePass" autocomplete="off" /></label>
-      ${needCode ? t('<label class="field"><span>Код 2FA</span><input type="text" id="siteCode" inputmode="numeric" autocomplete="off" /></label>') : ''}
-      ${error ? `<p class="note" style="color:var(--danger)">${esc(error)}</p>` : ''}
-      <div class="btnrow" style="padding:8px 10px 10px">
-        <button class="ghost" data-link="https://panda.theeva.ai/login">${t('РЕГИСТРАЦИЯ')}</button>
-        <button class="primary" id="siteLoginBtn">${t('ВОЙТИ')}</button>
-      </div>
-      <div class="btnrow" style="padding:0 10px 10px">
-        <button class="ghost" id="siteLinkBtn">${t('ВОЙТИ ЧЕРЕЗ САЙТ')}</button>
-      </div>
+      ${needCode ? `<label class="field"><span>${t('Код 2FA')}</span><input type="text" id="siteCode" inputmode="numeric" autocomplete="off" /></label>` : ''}
     </div>
-    <p class="hint">${t('Вход тот же, что на сайте. После входа ключ выдаётся прямо здесь — копировать ссылку вручную больше не нужно.')}</p>
+    ${error ? `<p class="note" style="color:var(--danger)">${esc(error)}</p>` : ''}
+    <div class="btnrow"><button class="primary" id="siteLoginBtn">${t('Войти')}</button></div>
+    <div class="btnrow">
+      <button class="ghost" id="siteLinkBtn">${t('Войти через сайт')}</button>
+      <button class="ghost" data-link="https://panda.theeva.ai/login">${t('Регистрация')}</button>
+    </div>
     <p class="hint">${t('Входите через Telegram? Нажмите «Войти через сайт»: подтвердите вход в браузере, и приложение войдёт само.')}</p>`;
 }
 
-const POOL_NAMES = {
-  AUTO_GAMING: ['Игровой', 'ровный низкий пинг'],
-  AUTO_GENERAL: ['Общий', 'обычный выход в интернет'],
-  AUTO: ['Каскад', 'переживает блокировки'],
-  AUTO_DIRECT: ['Прямой', 'быстрее, блокируется первым']
-};
-
+/**
+ * Кабинет: баланс и тариф одним блоком, как на сайте (владелец 11.12: «баланс
+ * тарифа совместили в одно»). Выбора серверов здесь больше нет — они на
+ * главном, в один клик.
+ */
 function accountDashHtml(d) {
   const me = d.me || {};
   const plan = me.plan;
   const key = d.key;
-  const srv = d.servers;
 
-  const rows = [];
-  rows.push(t('<div class="accrow"><span>Аккаунт</span><b>') + esc(me.displayName || '—') + '</b></div>');
-  rows.push(t('<div class="accrow"><span>Тариф</span><b>') + (plan ? esc(plan.nameRu) : t('нет')) + '</b></div>');
-  rows.push(t('<div class="accrow"><span>Баланс</span><b>') + (me.balanceRub != null ? me.balanceRub + ' ₽' : '—') + '</b></div>');
-  if (me.daysUnlimited) {
-    rows.push(t('<div class="accrow"><span>Срок</span><b>без ограничения</b></div>'));
-  } else if (me.expiresAt) {
-    rows.push(
-      t('<div class="accrow"><span>Осталось</span><b>') + me.daysLeft + t(' дн. · до ') +
-      new Date(me.expiresAt).toLocaleDateString('ru-RU') + '</b></div>'
-    );
-  }
+  const days = me.daysUnlimited
+    ? t('без ограничения по сроку')
+    : me.expiresAt
+      ? t('хватит на ') + me.daysLeft + t(' дн. · до ') + new Date(me.expiresAt).toLocaleDateString(lang === 'en' ? 'en-GB' : 'ru-RU')
+      : '';
+  let traffic = '';
   if (plan && plan.trafficGb) {
-    const used = key && key.trafficUsedGb != null ? key.trafficUsedGb : (srv && srv.trafficUsedGb) || 0;
-    if (plan.trafficGb >= 99999) {
-      // безлимит на спец-тарифах: полоса тут только вводит в заблуждение
-      rows.push(t('<div class="accrow"><span>Трафик</span><b>') + used + t(' ГБ · без ограничения</b></div>'));
-    } else {
-      const pct = Math.min(100, Math.round((used / plan.trafficGb) * 100));
-      rows.push(t('<div class="accrow"><span>Трафик</span><b>') + used + t(' из ') + plan.trafficGb + t(' ГБ</b></div>'));
-      rows.push('<div class="accbar"><i style="width:' + pct + '%"></i></div>');
-    }
+    const used = key && key.trafficUsedGb != null ? key.trafficUsedGb : 0;
+    traffic = plan.trafficGb >= 99999
+      ? `<p class="acc-note">${t('Трафик: ')}${used}${t(' ГБ · без ограничения')}</p>`
+      : `<p class="acc-note">${t('Трафик: ')}${used}${t(' из ')}${plan.trafficGb}${t(' ГБ')}</p>` +
+        `<div class="accbar"><i style="width:${Math.min(100, Math.round((used / plan.trafficGb) * 100))}%"></i></div>`;
   }
 
-  const current = (srv && srv.currentServer) || (key && key.server);
-  const currentLabel = current
-    ? [current.flagEmoji, current.cityName].filter(Boolean).join(' ')
-    : t('ключ ещё не выдан');
-
-  let serversHtml = '';
-  if (srv && srv.options && srv.options.length) {
-    serversHtml = srv.options
-      .map((opt) => {
-        const [rawName, rawHint] = POOL_NAMES[opt.kind] || [opt.kind, ''];
-        const name = t(rawName);
-        const hint = t(rawHint);
-        const members = (opt.members || [])
-          .map((m) => {
-            const cur = srv.currentServerId && m.choice.endsWith('#' + srv.currentServerId);
-            return `<button class="srv${cur ? ' current' : ''}" data-choice="${esc(m.choice)}">` +
-              esc([m.flagEmoji, m.cityName].filter(Boolean).join(' ')) + '</button>';
-          })
-          .join('');
-        return (
-          '<div class="srvgroup"><div class="srvhead"><span>' + esc(name) + ' · ' + esc(hint) + '</span>' +
-          `<button class="srvauto" data-choice="${esc(opt.choice)}">${t('АВТО')}</button></div>` +
-          (members ? '<div class="srvlist">' + members + '</div>' : '') +
-          '</div>'
-        );
-      })
-      .join('');
-    if (srv && !srv.manualAllowed) {
-      serversHtml += t('<p class="note">Выбор конкретной страны доступен на тарифе PRO и выше — ') +
-        t('сейчас работает автоподбор внутри режима.</p>');
-    }
-  }
-
-  // Лояльность: удвоенные дни. Показываем и действующую, и путь к ней —
-  // это главный повод позвать друзей, а сайт человек открывает редко
+  // Лояльность: удвоенные дни — главный повод позвать друзей
   const loy = d.loyalty;
-  if (me.isLoyal || (loy && loy.discountActive)) {
-    rows.push(t('<div class="accrow"><span>Лояльность</span><b>активна · дни идут вдвое медленнее</b></div>'));
-  } else if (loy && loy.required) {
-    rows.push(
-      t('<div class="accrow"><span>Лояльность</span><b>') + (loy.signupsAfterMe || 0) + ' / ' + loy.required +
-      t(' друзей</b></div>')
-    );
-  }
+  let loyalty = '';
+  if (me.isLoyal || (loy && loy.discountActive)) loyalty = t('Лояльность активна: дни идут вдвое медленнее');
+  else if (loy && loy.required) loyalty = t('Лояльность: друзей ') + (loy.signupsAfterMe || 0) + ' / ' + loy.required;
 
   const news = d.news
-    ? `<div class="group"><div class="glabel">${t('// новости')}</div><div class="acccard">` +
-      `<div class="accrow"><b>${esc(d.news.title)}</b></div><p class="note">${esc(d.news.body)}</p></div></div>`
+    ? `<div class="acc-news"><b>${esc(d.news.title)}</b><p>${esc(d.news.body)}</p></div>`
     : '';
 
   return `
     ${news}
-    <div class="group">
-      <div class="glabel">${t('// аккаунт')}</div>
-      <div class="acccard">${rows.join('')}</div>
+    <div class="acc-hero">
+      <span class="acc-kicker">${esc(me.displayName || t('аккаунт'))}</span>
+      <span class="acc-balance">${me.balanceRub != null ? esc(me.balanceRub) + ' ₽' : '—'}</span>
+      <p class="acc-plan">${plan ? t('Тариф ') + '<b>' + esc(plan.nameRu) + '</b>' : t('Тариф не выбран')}${days ? ' · ' + esc(days) : ''}</p>
+      ${traffic}
+      ${loyalty ? `<p class="acc-note">${esc(loyalty)}</p>` : ''}
     </div>
-    <div class="group">
-      <div class="glabel">${t('// ключ для этого компьютера')}</div>
-      <div class="acccard">
-        <div class="accrow"><span>${t('Сервер')}</span><b>${esc(currentLabel)}</b></div>
-      </div>
-      <div class="btnrow" style="padding:0 10px 10px">
-        <button class="primary" id="siteImportBtn">${t('ОБНОВИТЬ КЛЮЧ')}</button>
-      </div>
+    <div class="card">
+      <button class="row" data-link="https://panda.theeva.ai/dashboard">
+        <span class="ricon"><svg viewBox="0 0 24 24"><path d="M3 10h18M7 15h4"/><rect x="3" y="5" width="18" height="14" rx="2"/></svg></span>
+        <span class="rtext">${t('Пополнить и сменить тариф')}<em>${t('на сайте')}</em></span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
+      <button class="row" id="siteImportBtn">
+        <span class="ricon"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6"/><path d="M20 4v5h-5"/></svg></span>
+        <span class="rtext">${t('Обновить серверы')}<em>${t('если на сайте что-то поменялось')}</em></span>
+      </button>
+      <button class="row" data-open="panelSupport">
+        <span class="ricon"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></span>
+        <span class="rtext">${t('Поддержка')}<em>${t('чат с нами')}</em></span>
+        <svg class="chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
     </div>
-    ${serversHtml ? t('<div class="group"><div class="glabel">// сменить сервер</div>') + serversHtml + '</div>' : ''}
     ${(d.errors || []).length ? '<p class="note" style="color:var(--danger)">' + esc(d.errors.map(t).join(' · ')) + '</p>' : ''}
-    <div class="btnrow">
-      <button class="ghost" data-link="https://panda.theeva.ai/login">${t('ОТКРЫТЬ САЙТ')}</button>
-      <button class="ghost" id="siteLogoutBtn">${t('ВЫЙТИ')}</button>
-    </div>`;
+    <div class="btnrow"><button class="ghost" id="siteLogoutBtn">${t('Выйти')}</button></div>`;
 }
 
 function renderAccount(error) {
   const box = $('accountBox');
   if (!box || !state) return;
   if (siteBusy) {
-    box.innerHTML = t('<div class="emptyhint">ЗАГРУЗКА…</div>');
+    box.innerHTML = `<div class="emptyhint">${t('Загрузка…')}</div>`;
     return;
   }
   if (!state.site || !state.site.authorized) {
@@ -667,8 +636,8 @@ function renderAccount(error) {
     return;
   }
   if (!siteData) {
-    box.innerHTML = '<div class="emptyhint">' + (error ? esc(error) : t('НЕТ ДАННЫХ')) +
-      t('<br><br></div><div class="btnrow"><button class="primary" id="siteReloadBtn">ОБНОВИТЬ</button></div>');
+    box.innerHTML = '<div class="emptyhint">' + (error ? esc(error) : t('Нет данных')) + '</div>' +
+      `<div class="btnrow"><button class="primary" id="siteReloadBtn">${t('Обновить')}</button></div>`;
     return;
   }
   box.innerHTML = accountDashHtml(siteData);
@@ -690,33 +659,122 @@ async function refreshAccount() {
   }
 }
 
+/** Ключи из подписки кабинета и все прочие («свои»). */
+function splitProfiles(s) {
+  const account = new Set(s.accountSubIds || []);
+  const mine = (p) => account.has(p.source);
+  return { account: s.profiles.filter(mine), own: s.profiles.filter((p) => !mine(p)) };
+}
+
 function renderKeys(s) {
   const box = $('keysList');
   if (!s.profiles.length) {
-    box.innerHTML = t('<div class="emptyhint">ПОКА НЕТ НИ ОДНОГО КЛЮЧА<br>Добавьте vless:// или ссылку на подписку</div>');
+    box.innerHTML = `<div class="emptyhint">${t('Серверов пока нет. Войдите в кабинет — серверы подписки придут сами. Или добавьте свой ключ.')}</div>`;
     return;
   }
   const subName = (id) => {
     const sub = s.subs.find((x) => x.id === id);
     return sub ? sub.name : null;
   };
-  box.innerHTML = s.profiles
-    .map((p) => {
-      const active = p.id === s.activeId;
-      const from = p.source && p.source !== 'manual' ? subName(p.source) : null;
-      const meta = [p.type, p.server + ':' + p.port, from ? t('из ') + from : null].filter(Boolean).join(' · ');
-      const color = p.color || DEFAULT_COLOR;
-      return `<div class="keyitem">
-        <div class="keycard${active ? ' active' : ''}${from ? ' subcard' : ''}" data-id="${p.id}">
-          <button class="kcolor" data-colorbtn="${p.id}" title="${t('Цвет ключа')}"><i style="background:${color}"></i></button>
-          <span class="kinfo"><span class="kname">${esc(p.name)}</span><span class="kmeta">${esc(meta)}</span></span>
-          <button class="kdel" data-del="${p.id}" title="${t('Удалить')}">
-            <svg viewBox="0 0 24 24"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V5h6v2"/></svg>
-          </button>
-        </div>
-      </div>`;
-    })
-    .join('');
+  const card = (p) => {
+    const active = p.id === s.activeId;
+    const from = p.source && p.source !== 'manual' ? subName(p.source) : null;
+    const meta = from && !(s.accountSubIds || []).includes(p.source) ? t('из подписки ') + from : t('свой ключ');
+    const color = p.color || DEFAULT_COLOR;
+    return `<div class="keyitem">
+      <div class="keycard${active ? ' active' : ''}" data-id="${p.id}">
+        <button class="kcolor" data-colorbtn="${p.id}" title="${t('Цвет ключа')}"><i style="background:${color}"></i></button>
+        <span class="kinfo"><span class="kname">${esc(p.name)}</span>${(s.accountSubIds || []).includes(p.source) ? '' : `<span class="kmeta">${esc(meta)}</span>`}</span>
+        <button class="kdel" data-del="${p.id}" title="${t('Удалить')}">
+          <svg viewBox="0 0 24 24"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 12h10l1-12M9 7V5h6v2"/></svg>
+        </button>
+      </div>
+    </div>`;
+  };
+  const { account, own } = splitProfiles(s);
+  box.innerHTML =
+    (account.length ? `<div class="glabel">${t('// ваша подписка')}</div>` + account.map(card).join('') : '') +
+    (own.length ? `<div class="glabel">${t('// свои ключи')}</div>` + own.map(card).join('') : '');
+}
+
+/* ------------------------------------------------------------------ */
+/* Серверы на главном                                                  */
+/* ------------------------------------------------------------------ */
+
+/** Пинг каждого ключа, мс (ping.js в главном процессе). */
+let pings = {};
+let pingTimer = null;
+let pingBusy = false;
+/** Ключ, на который человек только что нажал: подсвечиваем, пока ядро переключается */
+let pendingKey = null;
+
+/** «🇳🇱 Amsterdam» → флаг и город. Флаг — пара региональных символов в начале. */
+function splitFlag(name) {
+  const m = String(name || '').match(/^\s*((?:\uD83C[\uDDE6-\uDDFF]){2})\s*(.*)$/);
+  return m ? { flag: m[1], title: m[2] || m[1] } : { flag: '', title: String(name || '') };
+}
+
+function pingClass(ms) {
+  if (ms == null) return '';
+  return ms < 90 ? 'good' : ms < 180 ? 'ok' : 'bad';
+}
+
+async function refreshPings() {
+  if (pingBusy || !state || !state.profiles.length) return;
+  pingBusy = true;
+  try {
+    pings = await api.pingKeys();
+    if (state) renderServers(state);
+  } catch { /* следующая проба через минуту */ }
+  finally { pingBusy = false; }
+}
+
+/** Раз в минуту, пока окно на экране: скрытое окно не должно дёргать серверы. */
+function schedulePings() {
+  clearInterval(pingTimer);
+  pingTimer = setInterval(() => { if (!document.hidden) refreshPings(); }, 60000);
+}
+
+/**
+ * Список серверов на главном экране (владелец 11.12: «поменять сервер в один
+ * клик… человеку не нужно знать VLESS, TCP, reality»): флаг, город, пинг —
+ * и всё. Сначала серверы подписки из кабинета, ниже свои ключи, если есть.
+ */
+function renderServers(s) {
+  const box = $('srvList');
+  if (!box) return;
+  const { account, own } = splitProfiles(s);
+  $('srvCount').textContent = s.profiles.length ? String(s.profiles.length) : '';
+  if (!s.profiles.length) {
+    box.innerHTML = `<div class="srvempty">${t('Серверов пока нет. Войдите в кабинет — серверы вашей подписки появятся здесь сами.')}` +
+      `<button class="primary" data-tab="panelAccount">${t('Войти')}</button></div>`;
+    return;
+  }
+  const row = (p) => {
+    const { flag, title } = splitFlag(p.name);
+    const ms = pings[p.id];
+    const active = p.id === s.activeId;
+    return `<button class="srvrow${active ? ' active' : ''}${pendingKey === p.id ? ' pending' : ''}" data-key="${p.id}">` +
+      (flag ? `<span class="sflag">${flag}</span>` : `<span class="sflag none">${esc((title[0] || '?').toUpperCase())}</span>`) +
+      `<span class="sname"><b>${esc(title)}</b></span>` +
+      `<span class="sping ${pingClass(ms)}">${ms != null ? ms + t(' мс') : '—'}</span>` +
+      '<span class="scheck"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.6 3.6"/></svg></span>' +
+      '</button>';
+  };
+  box.innerHTML = account.map(row).join('') +
+    (own.length ? (account.length ? `<div class="srvgrp">${t('// свои ключи')}</div>` : '') + own.map(row).join('') : '');
+}
+
+/** Выбор ключа — общий для списка на главном и панели ключей. */
+async function chooseKey(id) {
+  const request = ++keySelectionRequest;
+  pendingKey = id;
+  if (state) renderServers(state);
+  const next = await api.selectKey(id);
+  if (request !== keySelectionRequest) return;
+  pendingKey = null;
+  render(next);
+  toast(next.selectionError || t('Сервер выбран'), next.selectionError ? 'err' : 'ok');
 }
 
 /* ------------------------------------------------------------------ */
@@ -725,14 +783,28 @@ function renderKeys(s) {
 
 const panelStack = [];
 
+/** Вкладки внизу окна: главная, кабинет, настройки. Панели выезжают поверх них. */
+const TABS = ['viewHome', 'panelAccount', 'panelMenu'];
+let currentTab = 'viewHome';
+
+function switchTab(id) {
+  if (!TABS.includes(id)) return;
+  closeAllPanels();
+  currentTab = id;
+  for (const tab of TABS) $(tab).classList.toggle('open', tab === id);
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === id));
+  if (id === 'panelAccount') refreshAccount();
+  if (id === 'viewHome') refreshPings();
+}
+
 function openPanel(id) {
+  if (TABS.includes(id)) return switchTab(id);
   const el = $(id);
   if (!el) return;
   el.classList.add('open');
   panelStack.push(id);
   document.body.classList.add('panelopen');
   if (id === 'panelLogs') loadLogs();
-  if (id === 'panelAccount') refreshAccount();
   if (id === 'panelSupport') loadSupport();
 }
 
@@ -753,12 +825,10 @@ function supportHtml(data, error) {
   return `
     <div class="suplist" id="supList">${list}</div>
     ${error ? `<p class="note" style="color:var(--danger)">${esc(error)}</p>` : ''}
-    <div class="group">
-      <label class="field"><span>${t('Сообщение')}</span><textarea id="supText" rows="3" maxlength="2000"></textarea></label>
-      <div class="btnrow" style="padding:8px 10px 10px">
-        <button class="ghost" id="supReload">${t('ОБНОВИТЬ')}</button>
-        <button class="primary" id="supSend">${t('ОТПРАВИТЬ')}</button>
-      </div>
+    <textarea id="supText" rows="3" maxlength="2000" placeholder="${t('Сообщение')}"></textarea>
+    <div class="btnrow">
+      <button class="ghost" id="supReload">${t('Обновить')}</button>
+      <button class="primary" id="supSend">${t('Отправить')}</button>
     </div>`;
 }
 
@@ -767,11 +837,11 @@ async function loadSupport(text) {
   if (!box || supportBusy) return;
   if (!state || !state.site || !state.site.authorized) {
     box.innerHTML = `<div class="emptyhint">${t('Чтобы написать в поддержку, войдите в личный кабинет.')}</div>` +
-      `<div class="btnrow"><button class="primary" data-open-account>${t('ВОЙТИ')}</button></div>`;
+      `<div class="btnrow"><button class="primary" data-open-account>${t('Войти')}</button></div>`;
     return;
   }
   supportBusy = true;
-  if (!text) box.innerHTML = t('<div class="emptyhint">ЗАГРУЗКА…</div>');
+  if (!text) box.innerHTML = `<div class="emptyhint">${t('Загрузка…')}</div>`;
   const res = await api.siteSupport(text || '');
   supportBusy = false;
   box.innerHTML = supportHtml(res.ok ? res.data : null, res.ok ? null : res.error);
@@ -839,10 +909,10 @@ async function addFromInput() {
   const text = $('addInput').value.trim();
   if (!text) return toast(t('Вставьте ключ или ссылку'), 'err');
   $('btnAdd').disabled = true;
-  $('btnAdd').textContent = t('ЗАГРУЗКА…');
+  $('btnAdd').textContent = t('Загрузка…');
   const res = await api.addKey(text);
   $('btnAdd').disabled = false;
-  $('btnAdd').textContent = t('ДОБАВИТЬ');
+  $('btnAdd').textContent = t('Добавить');
   if (!res.ok) return toast(res.error, 'err');
   $('addInput').value = '';
   toast(
@@ -865,7 +935,6 @@ function wire() {
   $('btnPower').addEventListener('click', toggleVpn);
   $('btnMin').addEventListener('click', () => api.minimize());
   $('btnClose').addEventListener('click', () => api.close());
-  $('btnMenu').addEventListener('click', () => openPanel('panelMenu'));
 
   $('btnShare').addEventListener('click', async () => {
     if (!state || !state.profile) return toast(t('Нет активного ключа'), 'err');
@@ -879,15 +948,27 @@ function wire() {
     toast(t('ID ключа скопирован'), 'ok');
   });
 
+  // Глазик: ID ключа размывается, как пароль. Выбор помнится между запусками
+  $('btnEye').addEventListener('click', () => setKeyHidden(!document.body.classList.contains('keyhidden')));
+
   $('scrim').addEventListener('click', closeAllPanels);
 
   document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closePanel));
-  document.querySelectorAll('[data-open]').forEach((b) =>
-    b.addEventListener('click', () => openPanel(b.dataset.open))
-  );
-  document.querySelectorAll('[data-link]').forEach((b) =>
-    b.addEventListener('click', () => api.openExternal(b.dataset.link))
-  );
+  // Кнопки с data-open / data-tab / data-link есть и в разметке, которую
+  // рисует код (кабинет, пустой список) — поэтому один общий слушатель
+  document.addEventListener('click', (e) => {
+    const open = e.target.closest('[data-open]');
+    if (open) return openPanel(open.dataset.open);
+    const tab = e.target.closest('[data-tab]');
+    if (tab) return switchTab(tab.dataset.tab);
+    const link = e.target.closest('[data-link]');
+    if (link) api.openExternal(link.dataset.link);
+  });
+
+  $('srvList').addEventListener('click', (e) => {
+    const row = e.target.closest('[data-key]');
+    if (row && row.dataset.key !== (state && state.activeId)) chooseKey(row.dataset.key);
+  });
 
   $('btnAdd').addEventListener('click', addFromInput);
   $('btnPaste').addEventListener('click', async () => {
@@ -915,13 +996,7 @@ function wire() {
     }
 
     const card = e.target.closest('.keycard');
-    if (card) {
-      const request = ++keySelectionRequest;
-      const next = await api.selectKey(card.dataset.id);
-      if (request !== keySelectionRequest) return;
-      render(next);
-      toast(next.selectionError || t('Ключ выбран'), next.selectionError ? 'err' : 'ok');
-    }
+    if (card) chooseKey(card.dataset.id);
   });
 
   $('btnRefreshAccount').addEventListener('click', refreshAccount);
@@ -983,23 +1058,13 @@ function wire() {
     if (e.target.closest('#siteReloadBtn')) return refreshAccount();
 
     if (e.target.closest('#siteImportBtn')) {
-      toast(t('Запрашиваю ключ…'));
+      toast(t('Обновляю серверы…'));
       const res = await api.siteImport();
       if (!res.ok) return toast(res.error, 'err');
-      toast(t('Ключ обновлён: ') + res.name, 'ok');
+      toast(t('Серверы обновлены'), 'ok');
       render(await api.getState());
       await refreshAccount();
-      return;
-    }
-
-    const srv = e.target.closest('[data-choice]');
-    if (srv) {
-      toast(t('Меняю сервер…'));
-      const res = await api.siteSwitch(srv.dataset.choice);
-      if (!res.ok) return toast(res.error, 'err');
-      toast(t('Сервер сменён: ') + res.name, 'ok');
-      render(await api.getState());
-      await refreshAccount();
+      refreshPings();
     }
   });
 
@@ -1149,7 +1214,8 @@ function wire() {
     $('mUp').textContent = fmtSpeed(s.up);
     if (state && state.state === 'running') {
       $('subText').textContent =
-        '// ' + (state.profile ? state.profile.name : '') + ' · ' + fmtUptime(s.uptime) + ' · ' + fmtBytes(s.downTotal + s.upTotal);
+        '// ' + (state.profile ? state.profile.name : '') + ' · ' + fmtBytes(s.downTotal + s.upTotal);
+      $('cText').textContent = t('Подключено') + ' · ' + fmtUptime(s.uptime);
     }
   });
   // Одна неудачная проба — не повод стирать значение: раньше именно из-за
@@ -1161,6 +1227,11 @@ function wire() {
       lastPing = delay;
       el.textContent = delay + t(' мс');
       el.classList.remove('stale');
+      // тот же замер — и в списке серверов, чтобы цифры не расходились
+      if (state && state.activeId) {
+        pings[state.activeId] = delay;
+        renderServers(state);
+      }
     } else if (lastPing) {
       el.classList.add('stale');
     } else {
@@ -1188,10 +1259,22 @@ function wire() {
 
 /* ------------------------------------------------------------------ */
 
+function setKeyHidden(hidden) {
+  document.body.classList.toggle('keyhidden', hidden);
+  $('btnEye').setAttribute('aria-label', hidden ? t('Показать ID ключа') : t('Скрыть ID ключа'));
+  $('btnEye').title = $('btnEye').getAttribute('aria-label');
+  try { localStorage.setItem('eva-keyid-hidden', hidden ? '1' : ''); } catch { /* без памяти — до перезапуска */ }
+}
+
 (async function init() {
   collectI18n();
   wire();
+  let hidden = false;
+  try { hidden = localStorage.getItem('eva-keyid-hidden') === '1'; } catch { /* нет хранилища */ }
+  setKeyHidden(hidden);
   render(await api.getState());
   firstPaint = false;
   window.Startup.ready();
+  refreshPings();
+  schedulePings();
 })();

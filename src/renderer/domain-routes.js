@@ -29,9 +29,9 @@ window.DomainRoutes = (() => {
 
   function routeLabel(rule) {
     switch (rule.target.type) {
-      case 'direct': return t('Напрямую · Direct');
-      case 'block': return t('Заблокировать · Block');
-      case 'active': return t('Активный ключ') + (current?.profile ? ' · ' + current.profile.name : '');
+      case 'direct': return t('Мимо VPN');
+      case 'block': return t('Закрыто');
+      case 'active': return t('Через VPN') + (current?.profile ? ' · ' + current.profile.name : '');
       case 'profile': {
         const profile = current.profiles.find((p) => p.id === rule.target.profileId);
         return profile ? profile.name : t('Ключ удалён') + (rule.target.profileName ? ' · ' + rule.target.profileName : '');
@@ -42,10 +42,10 @@ window.DomainRoutes = (() => {
 
   function targetHint() {
     const value = $('domainTarget').value;
-    const text = value === 'direct' ? 'Сайт увидит ваш обычный IP. DNS-запросы идут напрямую.'
-      : value === 'block' ? 'Соединения и DNS-запросы к этим доменам блокируются.'
-        : value === 'active' ? 'Используется ключ с главного экрана. При смене активного ключа маршрут изменится после переподключения.'
-          : 'Трафик и DNS идут через этот ключ. Смена активного ключа не меняет привязку.';
+    const text = value === 'direct' ? 'Сайт откроется без VPN и увидит ваш обычный адрес.'
+      : value === 'block' ? 'Сайт не откроется совсем.'
+        : value === 'active' ? 'Через сервер, выбранный на главном экране.'
+          : 'Всегда через этот сервер, какой бы ни был выбран на главном.';
     $('domainTargetHint').textContent = t(text);
   }
 
@@ -53,12 +53,12 @@ window.DomainRoutes = (() => {
     const select = $('domainTarget');
     const selected = select.value || 'active';
     const options = [
-      new Option(t('Через активный ключ'), 'active'),
-      new Option(t('Напрямую · Direct'), 'direct'),
-      new Option(t('Заблокировать · Block'), 'block')
+      new Option(t('Через VPN'), 'active'),
+      new Option(t('Мимо VPN'), 'direct'),
+      new Option(t('Закрыть'), 'block')
     ];
     const group = document.createElement('optgroup');
-    group.label = t('Через выбранный ключ');
+    group.label = t('Через конкретный сервер');
     for (const profile of current.profiles) {
       const repeated = current.profiles.filter((p) => p.name === profile.name).length > 1;
       const label = profile.name + ' · ' + profile.type.toUpperCase() + (repeated ? ' · ' + profile.id.slice(-4) : '');
@@ -88,7 +88,7 @@ window.DomainRoutes = (() => {
     });
     const box = $('domainList');
     if (!shown.length) {
-      const text = rules.length ? 'По этому запросу правил нет.' : 'Правил пока нет. Добавьте домен и выберите, через какой ключ его открывать.';
+      const text = rules.length ? 'Ничего не нашлось.' : 'Пока пусто: все сайты идут через VPN.';
       box.innerHTML = '<p class="domain-empty">' + esc(t(text)) + '</p>';
       return;
     }
@@ -114,8 +114,8 @@ window.DomainRoutes = (() => {
     renderTargets();
     renderList();
     if (!$('domainForm').hidden) {
-      $('domainEditorTitle').textContent = t(editingId ? 'Изменить правило' : 'Новое правило');
-      $('domainSave').textContent = t(saving ? 'СОХРАНЯЮ…' : editingId ? 'СОХРАНИТЬ' : 'ДОБАВИТЬ ПРАВИЛО');
+      $('domainEditorTitle').textContent = t(editingId ? 'Изменить сайт' : 'Новый сайт');
+      $('domainSave').textContent = t(saving ? 'Сохраняю…' : editingId ? 'Сохранить' : 'Добавить сайт');
     }
   }
 
@@ -183,7 +183,7 @@ window.DomainRoutes = (() => {
       enabled: editingId ? current.settings.domainRules.find((rule) => rule.id === editingId)?.enabled !== false : true
     };
     [...$('domainForm').elements].forEach((el) => { el.disabled = true; });
-    $('domainSave').textContent = t('СОХРАНЯЮ…');
+    $('domainSave').textContent = t('Сохраняю…');
     try {
       const result = await api.domainSave(input);
       if (!result.ok) { feedback('domainFormError', t(result.error)); return; }
@@ -196,7 +196,7 @@ window.DomainRoutes = (() => {
     finally {
       saving = false;
       [...$('domainForm').elements].forEach((el) => { el.disabled = false; });
-      $('domainSave').textContent = t(editingId ? 'СОХРАНИТЬ' : 'ДОБАВИТЬ ПРАВИЛО');
+      $('domainSave').textContent = t(editingId ? 'Сохранить' : 'Добавить сайт');
     }
   }
 

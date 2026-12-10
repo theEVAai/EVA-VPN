@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('eva', {
   selectKey: (id) => ipcRenderer.invoke('keys:select', id),
   removeKey: (id) => ipcRenderer.invoke('keys:remove', id),
   copyKey: (id) => ipcRenderer.invoke('keys:copy', id),
+  pingKeys: () => ipcRenderer.invoke('keys:pings'),
   setKeyColor: (id, hex) => ipcRenderer.invoke('keys:color', id, hex),
 
   updateSubs: (id) => ipcRenderer.invoke('subs:update', id),
@@ -23,7 +24,6 @@ contextBridge.exposeInMainWorld('eva', {
   siteLogout: () => ipcRenderer.invoke('site:logout'),
   siteRefresh: () => ipcRenderer.invoke('site:refresh'),
   siteImport: () => ipcRenderer.invoke('site:import'),
-  siteSwitch: (choice) => ipcRenderer.invoke('site:switch', choice),
   siteLinkStart: () => ipcRenderer.invoke('site:linkStart'),
   siteSupport: (text) => ipcRenderer.invoke('site:support', text),
   siteLinkCancel: () => ipcRenderer.invoke('site:linkCancel'),

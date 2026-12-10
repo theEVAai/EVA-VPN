@@ -200,14 +200,6 @@ class Site {
     }
   }
 
-  servers(platform = 'PC') {
-    return this.request('/api/servers?platform=' + platform);
-  }
-
-  switchServer(choice, platform = 'PC') {
-    return this.slow('/api/servers', { method: 'POST', body: { choice, platform } });
-  }
-
   /** Всё, что нужно панели кабинета, одним запросом. */
   async dashboard(platform = 'PC') {
     const out = { authorized: true, errors: [] };
@@ -217,14 +209,12 @@ class Site {
     try { out.news = (await this.request('/api/announcements')).announcement || null; } catch { out.news = null; }
     try { out.loyalty = await this.request('/api/loyalty/progress'); } catch { out.loyalty = null; }
 
-    for (const [field, fn] of [['key', () => this.keys(platform)], ['servers', () => this.servers(platform)]]) {
-      try {
-        out[field] = await fn();
-      } catch (e) {
-        out[field] = null;
-        out.errors.push(e.message);
-        if (e.code === 'UNAUTHORIZED') throw e;
-      }
+    try {
+      out.key = await this.keys(platform);
+    } catch (e) {
+      out.key = null;
+      out.errors.push(e.message);
+      if (e.code === 'UNAUTHORIZED') throw e;
     }
     return out;
   }

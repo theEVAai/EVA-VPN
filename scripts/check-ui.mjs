@@ -226,9 +226,10 @@ try {
     await fill('[data-set="language"]', 'ru');
     await waitFor(async () => (await evaluate('document.documentElement.lang')) === 'ru', 'Russian UI');
     await evaluate('closeAllPanels()');
-    for (const panel of ['panelLogs', 'panelAccount', 'panelAbout']) {
+    // Кабинет — вкладка внизу окна, журнал и «О программе» — пункты настроек
+    for (const [opener, panel] of [['[data-open="panelLogs"]', 'panelLogs'], ['#tabAccount', 'panelAccount'], ['[data-open="panelAbout"]', 'panelAbout']]) {
       await click('#btnMenu');
-      await click(`[data-open="${panel}"]`);
+      await click(opener);
       assert.equal(await evaluate(`document.getElementById(${JSON.stringify(panel)}).classList.contains('open')`), true);
       await evaluate('closeAllPanels()');
     }
