@@ -28,46 +28,74 @@ const RULE_SETS = [
 ];
 
 async function download(url, dest) {
-  process.stdout.write(`↓ ${url}\n`);
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`HTTP ${res.status} для ${url}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  fs.writeFileSync(dest, buf);
-  return dest;
+  // Сборочная машина GitHub иногда получает обрыв или 5xx на скачивании релиза:
+  // три попытки с паузой дешевле, чем перезапуск всей сборки
+  for (let attempt = 1; ; attempt++) {
+    process.stdout.write(`↓ ${url}${attempt > 1 ? ` (попытка ${attempt})` : ''}\n`);
+    try {
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok) throw new Error(`HTTP ${res.status} для ${url}`);
+      const buf = Buffer.from(await res.arrayBuffer());
+      fs.writeFileSync(dest, buf);
+      return dest;
+    } catch (err) {
+      if (attempt >= 3) throw err;
+      await new Promise((r) => setTimeout(r, 3000 * attempt));
+    }
+  }
 }
 
 function unzip(zip, out) {
+  fs.mkdirSync(out, { recursive: true });
+  // Системный tar (bsdtar, есть в Windows с 1803) понимает zip и не зависит от
+  // PowerShell: Expand-Archive, запущенный из pwsh шага CI, подхватывает чужой
+  // PSModulePath и может не загрузить свой модуль
+  const tar = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe');
+  if (fs.existsSync(tar)) {
+    execFileSync(tar, ['-xf', zip, '-C', out], { stdio: 'inherit' });
+    return;
+  }
   execFileSync('powershell.exe', [
     '-NoProfile', '-NonInteractive', '-Command',
     `Expand-Archive -LiteralPath '${zip}' -DestinationPath '${out}' -Force`
-  ], { stdio: 'inherit' });
+  ], { stdio: 'inherit', env: { ...process.env, PSModulePath: '' } });
 }
 
-fs.mkdirSync(CORE, { recursive: true });
-fs.mkdirSync(SRSS, { recursive: true });
+// Журнал шага CI открывается только после входа в GitHub, а аннотации видны
+// всем: строка ::error:: выносит причину падения туда
+try {
+  fs.mkdirSync(CORE, { recursive: true });
+  fs.mkdirSync(SRSS, { recursive: true });
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'evacore-'));
-const zip = path.join(tmp, NAME + '.zip');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'evacore-'));
+  const zip = path.join(tmp, NAME + '.zip');
 
-await download(ZIP_URL, zip);
-unzip(zip, tmp);
-fs.copyFileSync(path.join(tmp, NAME, 'sing-box.exe'), path.join(CORE, 'sing-box.exe'));
-console.log('✓ sing-box.exe', VERSION);
+  await download(ZIP_URL, zip);
+  unzip(zip, tmp);
+  fs.copyFileSync(path.join(tmp, NAME, 'sing-box.exe'), path.join(CORE, 'sing-box.exe'));
+  console.log('✓ sing-box.exe', VERSION);
 
-const xrayZip = path.join(tmp, 'xray.zip');
-const xrayDir = path.join(tmp, 'xray');
-await download(XRAY_URL, xrayZip);
-unzip(xrayZip, xrayDir);
-fs.copyFileSync(path.join(xrayDir, 'xray.exe'), path.join(CORE, 'xray.exe'));
-console.log('✓ xray.exe', XRAY_VERSION);
+  const xrayZip = path.join(tmp, 'xray.zip');
+  const xrayDir = path.join(tmp, 'xray');
+  await download(XRAY_URL, xrayZip);
+  unzip(xrayZip, xrayDir);
+  fs.copyFileSync(path.join(xrayDir, 'xray.exe'), path.join(CORE, 'xray.exe'));
+  console.log('✓ xray.exe', XRAY_VERSION);
 
-for (const rs of RULE_SETS) {
-  await download(
-    `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${rs}.srs`,
-    path.join(SRSS, rs + '.srs')
-  );
+  for (const rs of RULE_SETS) {
+    await download(
+      `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${rs}.srs`,
+      path.join(SRSS, rs + '.srs')
+    );
+  }
+  console.log('✓ наборы правил:', RULE_SETS.join(', '));
+
+  fs.rmSync(tmp, { recursive: true, force: true });
+  console.log('Готово →', CORE);
+} catch (err) {
+  console.error(err);
+  if (process.env.GITHUB_ACTIONS) {
+    console.log(`::error title=fetch-core::${String(err?.stack || err).replace(/\r?\n/g, '%0A')}`);
+  }
+  process.exit(1);
 }
-console.log('✓ наборы правил:', RULE_SETS.join(', '));
-
-fs.rmSync(tmp, { recursive: true, force: true });
-console.log('Готово →', CORE);
