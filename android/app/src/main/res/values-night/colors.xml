@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#0d1017</color>
+    <color name="panel">#141926</color>
+    <color name="panel_2">#1a2131</color>
+    <color name="cream">#e9e3d6</color>
+    <color name="cream_dim">#8d95a8</color>
+    <color name="faint">#5d667a</color>
+    <color name="blue">#2b4bc4</color>
+    <color name="blue_2">#4a6ff0</color>
+    <color name="blue_soft">#244a6ff0</color>
+    <color name="danger">#e0574f</color>
+    <color name="good">#3fbf7f</color>
+    <color name="warn">#e0a03a</color>
+    <color name="line">#1d2536</color>
+    <color name="heart_inner">#f1ece1</color>
+    <bool name="light_bars">false</bool>
+</resources>

@@ -2,14 +2,15 @@ package ai.theeva.vpn
 
 import ai.theeva.vpn.bg.EvaVpnService
 import ai.theeva.vpn.core.AccountSync
+import ai.theeva.vpn.core.Ping
 import ai.theeva.vpn.core.Profile
 import ai.theeva.vpn.core.SelfTest
 import ai.theeva.vpn.core.Servers
 import ai.theeva.vpn.core.Site
 import ai.theeva.vpn.core.Store
 import ai.theeva.vpn.core.Updater
-import ai.theeva.vpn.ui.DecoView
-import ai.theeva.vpn.ui.HeartView
+import ai.theeva.vpn.ui.ConnectBar
+import ai.theeva.vpn.ui.TabBar
 import ai.theeva.vpn.ui.Tunnel
 import ai.theeva.vpn.ui.Ui
 import ai.theeva.vpn.ui.UpdateFlow
@@ -39,14 +40,12 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 /**
- * Главный экран.
+ * Главный экран — как в приложении для компьютера (владелец 11.12).
  *
- * Всё лишнее убрано наверх: слева кнопка меню, справа — «поделиться».
- * Внизу ID активного ключа, как на компьютере. Разделы больше не висят
- * кнопками под сердцем: они открываются из меню, и главный экран остаётся
- * тем, чем должен быть, — одной большой кнопкой. Единственное, что здесь
- * есть кроме неё, — выбор сервера: строка под статусом открывает список
- * ключей подписки, резервы внизу.
+ * Сверху статус, под ним серверы подписки списком: флаг, город и пинг, без
+ * VLESS/TCP/REALITY, — сервер меняется одним касанием. Ниже ID ключа с
+ * глазиком, внизу ползунок подключения с сердцем вместо кружка и вкладки:
+ * главная, кабинет, настройки.
  */
 class MainActivity : AppCompatActivity() {
 
@@ -60,11 +59,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var store: Store
-    private lateinit var heart: HeartView
+    private lateinit var connect: ConnectBar
     private lateinit var statusText: TextView
     private lateinit var subtitle: TextView
     private lateinit var strip: TextView
     private lateinit var keyValue: TextView
+    private lateinit var eye: TextView
+    private lateinit var serverList: LinearLayout
+    private lateinit var serverCount: TextView
+    /** Пинг каждого ключа, мс (Ping.kt); null — не ответил */
+    private val pings = HashMap<String, Int?>()
+    private var pingedAt = 0L
     private lateinit var updateBar: TextView
     private lateinit var health: TextView
     private var updateChecked = false
@@ -140,6 +145,7 @@ class MainActivity : AppCompatActivity() {
                 // подключаемся, раз этого ждали при открытии
                 if (!hadKey && store.autoConnect()) autoConnect()
                 render(EvaVpnService.status, EvaVpnService.lastError)
+                refreshPings(force = true)
             },
             // Молча: при запуске человек ждёт подключения, а не отчёта о том,
             // что сайт сейчас недоступен. Старые ключи остаются как были.
@@ -168,6 +174,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // ключ мог смениться в разделе «Ключи»
         render(EvaVpnService.status, EvaVpnService.lastError)
+        refreshPings()
     }
 
     /* ------------------------------------------------------------------ */
@@ -177,56 +184,38 @@ class MainActivity : AppCompatActivity() {
     private fun buildRoot(): View {
         val root = FrameLayout(this)
         root.setBackgroundColor(Ui.color(this, R.color.black))
-        root.addView(DecoView(this), matchParent())
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@MainActivity, 18), 0, Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 16))
+            clipChildren = false
+            setPadding(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 12))
         }
 
         column.addView(buildTopBar())
         column.addView(buildStrip())
-        column.addView(Ui.spacer(this, 0).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        })
-
-        heart = HeartView(this)
-        val size = Ui.dp(this, 190)
-        column.addView(
-            heart,
-            LinearLayout.LayoutParams(size, Ui.dp(this, 178)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-            }
-        )
-        heart.setOnClickListener { toggle() }
 
         statusText = TextView(this).apply {
-            gravity = Gravity.CENTER
-            textSize = 20f
-            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
-            setPadding(0, Ui.dp(this@MainActivity, 22), 0, 0)
+            textSize = 34f
+            typeface = Ui.display
+            setTextColor(Ui.color(this@MainActivity, R.color.cream))
+            setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
         }
         column.addView(statusText, matchWidth())
 
         subtitle = TextView(this).apply {
-            gravity = Gravity.CENTER
             textSize = 12f
             typeface = Typeface.MONOSPACE
+            maxLines = 1
             setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
-            // отступы побольше: по строке попадают пальцем, чтобы сменить сервер
-            setPadding(0, Ui.dp(this@MainActivity, 10), 0, Ui.dp(this@MainActivity, 6))
-            setOnClickListener { pickServer() }
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0)
         }
         column.addView(subtitle, matchWidth())
 
         health = TextView(this).apply {
-            gravity = Gravity.CENTER
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
-            setPadding(Ui.dp(this@MainActivity, 8), Ui.dp(this@MainActivity, 10),
-                       Ui.dp(this@MainActivity, 8), 0)
+            setPadding(0, Ui.dp(this@MainActivity, 4), 0, 0)
             text = ""
             setOnClickListener {
                 if (healthInFlight) return@setOnClickListener
@@ -236,12 +225,21 @@ class MainActivity : AppCompatActivity() {
         }
         column.addView(health, matchWidth())
 
-        column.addView(Ui.spacer(this, 0).apply {
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-        })
+        column.addView(buildServersHead())
+        serverList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(
+            ScrollView(this).apply { addView(serverList); isVerticalScrollBarEnabled = false },
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        )
 
-        column.addView(buildKeyBox())
+        column.addView(buildKeyBox(), matchWidth().apply { topMargin = Ui.dp(this@MainActivity, 10) })
+
+        connect = ConnectBar(this)
+        connect.setOnClickListener { toggle() }
+        column.addView(connect, matchWidth().apply { topMargin = Ui.dp(this@MainActivity, 10) })
+
         column.addView(buildUpdateBar())
+        column.addView(TabBar.build(this, TabBar.Tab.HOME), matchWidth().apply { topMargin = Ui.dp(this@MainActivity, 8) })
 
         root.addView(column, matchParent())
         return root
@@ -251,49 +249,76 @@ class MainActivity : AppCompatActivity() {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 4))
+            setPadding(Ui.dp(this@MainActivity, 2), Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 4))
         }
-
-        bar.addView(iconButton("☰") {
-            startActivity(Intent(this, MenuActivity::class.java))
+        bar.addView(TextView(this).apply {
+            text = getString(R.string.brand)
+            textSize = 14f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Ui.color(this@MainActivity, R.color.cream))
         })
-
-        bar.addView(
-            TextView(this).apply {
-                text = getString(R.string.brand)
-                gravity = Gravity.CENTER
-                textSize = 15f
-                typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-                setTextColor(Ui.color(this@MainActivity, R.color.cream))
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-
-        bar.addView(iconButton("↗") {
-            if (store.activeProfile() == null) {
-                toast(getString(R.string.error_no_key))
-            } else {
-                startActivity(Intent(this, ShareActivity::class.java))
-            }
+        bar.addView(TextView(this).apply {
+            text = "v" + BuildConfig.VERSION_NAME
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(this@MainActivity, R.color.blue_2))
+            background = Ui.rounded(this@MainActivity, R.color.panel, 6)
+            setPadding(Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 2), Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 2))
+        }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = Ui.dp(this@MainActivity, 8)
         })
-
+        bar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        bar.addView(iconButton("↗", getString(R.string.share_title)) {
+            if (store.activeProfile() == null) toast(getString(R.string.error_no_key))
+            else startActivity(Intent(this, ShareActivity::class.java))
+        })
         return bar
     }
 
-    private fun iconButton(glyph: String, onClick: () -> Unit): View =
+    private fun iconButton(glyph: String, description: String, onClick: () -> Unit): View =
         TextView(this).apply {
             text = glyph
-            textSize = 18f
+            textSize = 17f
             gravity = Gravity.CENTER
+            contentDescription = description
             setTextColor(Ui.color(this@MainActivity, R.color.cream))
-            val side = Ui.dp(this@MainActivity, 40)
+            val side = Ui.dp(this@MainActivity, 38)
             layoutParams = LinearLayout.LayoutParams(side, side)
-            background = GradientDrawable().apply {
-                setColor(Color.TRANSPARENT)
-                setStroke(Ui.dp(this@MainActivity, 1), Ui.color(this@MainActivity, R.color.line))
-            }
+            background = Ui.rounded(this@MainActivity, R.color.panel, 12)
             setOnClickListener { onClick() }
         }
+
+    /** Подпись над списком: «// серверы 5» и ссылка на все ключи */
+    private fun buildServersHead(): View {
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 2), Ui.dp(this@MainActivity, 14), 0, Ui.dp(this@MainActivity, 6))
+        }
+        head.addView(TextView(this).apply {
+            text = getString(R.string.home_servers)
+            textSize = 10f
+            letterSpacing = 0.12f
+            isAllCaps = true
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(this@MainActivity, R.color.faint))
+        })
+        serverCount = TextView(this).apply {
+            textSize = 10f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(this@MainActivity, R.color.faint))
+            setPadding(Ui.dp(this@MainActivity, 8), 0, 0, 0)
+        }
+        head.addView(serverCount, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = getString(R.string.home_all_keys)
+            textSize = 13f
+            typeface = Ui.medium
+            setTextColor(Ui.color(this@MainActivity, R.color.blue_2))
+            setOnClickListener { startActivity(Intent(this@MainActivity, KeysActivity::class.java)) }
+        })
+        return head
+    }
 
     private fun buildStrip(): TextView {
         strip = TextView(this).apply {
@@ -305,47 +330,45 @@ class MainActivity : AppCompatActivity() {
         return strip
     }
 
-    /** Нижняя плашка с ID активного ключа — как на компьютере. */
+    /**
+     * Плашка с ID активного ключа. Глазик размывает его, как пароль
+     * (владелец 11.12), — на Android 12+ настоящим размытием, раньше точками.
+     */
     private fun buildKeyBox(): View {
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10),
-                       Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 10))
-            background = GradientDrawable().apply {
-                setColor(Ui.color(this@MainActivity, R.color.panel))
-                setStroke(Ui.dp(this@MainActivity, 1), Ui.color(this@MainActivity, R.color.line))
-            }
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4), Ui.dp(this@MainActivity, 4))
+            background = Ui.rounded(this@MainActivity, R.color.panel, 14)
         }
-
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        top.addView(
-            TextView(this).apply {
-                text = getString(R.string.key_id_label)
-                textSize = 9f
-                typeface = Typeface.MONOSPACE
-                setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
-            },
-            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        )
-        top.addView(
-            TextView(this).apply {
-                text = "v" + BuildConfig.VERSION_NAME
-                textSize = 9f
-                typeface = Typeface.MONOSPACE
-                setTextColor(Ui.color(this@MainActivity, R.color.blue_2))
-            }
-        )
-        box.addView(top)
-
+        box.addView(TextView(this).apply {
+            text = getString(R.string.key_id_label)
+            textSize = 9f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(this@MainActivity, R.color.faint))
+            setPadding(0, 0, Ui.dp(this@MainActivity, 8), 0)
+        })
         keyValue = TextView(this).apply {
             textSize = 11f
             typeface = Typeface.MONOSPACE
             setTextColor(Ui.color(this@MainActivity, R.color.cream))
-            setPadding(0, Ui.dp(this@MainActivity, 6), 0, 0)
             maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
             setOnClickListener { copyKeyId() }
         }
-        box.addView(keyValue)
+        box.addView(keyValue, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        eye = TextView(this).apply {
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
+            val side = Ui.dp(this@MainActivity, 40)
+            layoutParams = LinearLayout.LayoutParams(side, side)
+            setOnClickListener {
+                store.setKeyIdHidden(!store.keyIdHidden())
+                render(EvaVpnService.status, null)
+            }
+        }
+        box.addView(eye)
         return box
     }
 
@@ -361,8 +384,8 @@ class MainActivity : AppCompatActivity() {
             textSize = 10f
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
-            setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
-            setPadding(0, Ui.dp(this@MainActivity, 10), 0, 0)
+            setTextColor(Ui.color(this@MainActivity, R.color.faint))
+            setPadding(0, Ui.dp(this@MainActivity, 8), 0, 0)
             text = ""
         }
         return updateBar
@@ -432,62 +455,120 @@ class MainActivity : AppCompatActivity() {
     private fun stopTunnel() = Tunnel.stop(this)
 
     /* ------------------------------------------------------------------ */
-    /* Выбор сервера                                                       */
+    /* Серверы на главном                                                  */
     /* ------------------------------------------------------------------ */
 
-    private fun pickServer() {
+    /**
+     * Серверы подписки из кабинета, ниже резервы и свои ключи. Касание по
+     * строке — и сервер сменён (владелец 11.12: «чтобы это было в один клик»).
+     */
+    private fun renderServers() {
+        serverList.removeAllViews()
         val profiles = store.profiles()
+        serverCount.text = if (profiles.isEmpty()) "" else profiles.size.toString()
         if (profiles.isEmpty()) {
-            noKey()
+            serverList.addView(Ui.card(this).apply {
+                addView(Ui.hint(this@MainActivity, getString(R.string.home_empty)).apply {
+                    setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 4))
+                })
+                addView(Ui.primary(this@MainActivity, getString(R.string.home_sign_in)).apply {
+                    setOnClickListener { noKey() }
+                }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    setMargins(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 6), Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 14))
+                })
+            })
             return
         }
-        val (main, reserve) = Servers.split(profiles)
+        val account = profiles.filter { it.source == Store.SOURCE_ACCOUNT }
+        val own = profiles.filter { it.source != Store.SOURCE_ACCOUNT }
+        val (main, reserve) = Servers.split(account)
         val activeId = store.activeProfile()?.id
-
-        val list = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(this@MainActivity, 18), 0, Ui.dp(this@MainActivity, 18), Ui.dp(this@MainActivity, 8))
-        }
-        var dialog: AlertDialog? = null
-
-        fun group(items: List<Profile>) {
-            val card = Ui.card(this)
-            items.forEachIndexed { index, p ->
-                if (index > 0) card.addView(Ui.divider(this))
-                val label = Servers.label(p.name)
-                val marker = TextView(this).apply {
-                    text = if (p.id == activeId) "●" else "○"
-                    setTextColor(Ui.color(this@MainActivity, if (p.id == activeId) R.color.blue_2 else R.color.cream_dim))
-                }
-                card.addView(Ui.row(this, label.place, label.purpose, marker).apply {
-                    isClickable = true
-                    setOnClickListener {
-                        dialog?.dismiss()
-                        if (Tunnel.select(this@MainActivity, store, p.id)) {
-                            toast(getString(R.string.picker_switching, label.place))
-                        }
-                        render(EvaVpnService.status, EvaVpnService.lastError)
-                    }
-                })
-            }
-            list.addView(card)
-        }
-
-        if (main.isNotEmpty()) {
-            list.addView(Ui.label(this, getString(R.string.picker_main)))
-            group(main)
-        }
+        main.forEach { serverList.addView(serverRow(it, activeId)) }
         if (reserve.isNotEmpty()) {
-            list.addView(Ui.label(this, getString(R.string.picker_reserve)))
-            list.addView(Ui.hint(this, getString(R.string.picker_reserve_hint)))
-            group(reserve)
+            serverList.addView(Ui.label(this, getString(R.string.picker_reserve)))
+            reserve.forEach { serverList.addView(serverRow(it, activeId)) }
         }
+        if (own.isNotEmpty()) {
+            if (account.isNotEmpty()) serverList.addView(Ui.label(this, getString(R.string.home_own_keys)))
+            own.forEach { serverList.addView(serverRow(it, activeId)) }
+        }
+    }
 
-        dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.picker_title)
-            .setView(ScrollView(this).apply { addView(list) })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
+    private fun serverRow(p: Profile, activeId: String?): View {
+        val active = p.id == activeId
+        val label = Servers.label(p.name)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 14), Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12), Ui.dp(this@MainActivity, 12))
+            background = GradientDrawable().apply {
+                cornerRadius = Ui.dp(this@MainActivity, 14).toFloat()
+                setColor(Ui.color(this@MainActivity, R.color.panel))
+                if (active) setStroke(Ui.dp(this@MainActivity, 2), parseColor(p.color))
+            }
+            isClickable = true
+            setOnClickListener {
+                if (active) return@setOnClickListener
+                if (Tunnel.select(this@MainActivity, store, p.id)) toast(getString(R.string.picker_switching, label.place))
+                render(EvaVpnService.status, null)
+            }
+        }
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        names.addView(TextView(this).apply {
+            text = label.place
+            textSize = 16f
+            typeface = Ui.medium
+            maxLines = 1
+            setTextColor(Ui.color(this@MainActivity, R.color.cream))
+        })
+        if (label.purpose.isNotEmpty()) names.addView(TextView(this).apply {
+            text = label.purpose
+            textSize = 11.5f
+            setTextColor(Ui.color(this@MainActivity, R.color.cream_dim))
+        })
+        row.addView(names, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        val ms = pings[p.id]
+        row.addView(TextView(this).apply {
+            text = if (ms != null) getString(R.string.home_ping_ms, ms) else "—"
+            textSize = 12f
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Ui.color(this@MainActivity, when {
+                ms == null -> R.color.faint
+                ms < 90 -> R.color.good
+                ms < 180 -> R.color.warn
+                else -> R.color.danger
+            }))
+            setPadding(Ui.dp(this@MainActivity, 8), 0, Ui.dp(this@MainActivity, 10), 0)
+        })
+        row.addView(TextView(this).apply {
+            text = if (active) "✓" else ""
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(android.graphics.Color.WHITE)
+            val side = Ui.dp(this@MainActivity, 22)
+            layoutParams = LinearLayout.LayoutParams(side, side)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                if (active) setColor(parseColor(p.color))
+                else setStroke(Ui.dp(this@MainActivity, 2), Ui.color(this@MainActivity, R.color.line))
+            }
+        })
+        return LinearLayout(this).apply {
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 6))
+            addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    /** Пинг всех серверов — при открытии экрана, не чаще раза в минуту. */
+    private fun refreshPings(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && now - pingedAt < 60_000) return
+        pingedAt = now
+        Ping.all(store.profiles()) { id, ms ->
+            if (isDestroyed) return@all
+            pings[id] = ms
+            renderServers()
+        }
     }
 
     /* ------------------------------------------------------------------ */
@@ -517,24 +598,35 @@ class MainActivity : AppCompatActivity() {
         val profile = store.activeProfile()
         val running = s == EvaVpnService.Status.Started
 
+        val keyColor = parseColor(profile?.color)
         statusText.text = when (s) {
             EvaVpnService.Status.Started -> getString(R.string.status_connected_short)
             EvaVpnService.Status.Starting -> getString(R.string.status_starting)
             EvaVpnService.Status.Stopping -> getString(R.string.status_stopping)
             EvaVpnService.Status.Stopped -> getString(R.string.status_stopped)
         }
-        statusText.setTextColor(
-            Ui.color(this, if (running) R.color.blue_2 else R.color.cream_dim)
-        )
+        statusText.setTextColor(if (running) keyColor else Ui.color(this, R.color.cream))
 
-        // Стрелка — только когда выбирать есть из чего: с одним ключом
-        // она обещала бы список, которого нет
-        val more = if (store.profiles().size > 1) " ▾" else ""
         subtitle.text = when {
             error != null -> error
-            profile != null -> "// " + profile.name + more
+            profile != null -> "// " + profile.name
             else -> getString(R.string.status_no_key)
         }
+
+        connect.set(
+            when (s) {
+                EvaVpnService.Status.Started -> ConnectBar.State.ON
+                EvaVpnService.Status.Starting, EvaVpnService.Status.Stopping -> ConnectBar.State.BUSY
+                EvaVpnService.Status.Stopped -> ConnectBar.State.OFF
+            },
+            getString(when (s) {
+                EvaVpnService.Status.Started -> R.string.connect_on
+                EvaVpnService.Status.Starting -> R.string.connect_starting
+                EvaVpnService.Status.Stopping -> R.string.connect_stopping
+                EvaVpnService.Status.Stopped -> R.string.connect_off
+            }),
+            keyColor
+        )
 
         val guard = ArrayList<String>()
         guard.add(getString(R.string.strip_tunnel))
@@ -544,8 +636,6 @@ class MainActivity : AppCompatActivity() {
         if (store.splitMode() != Store.SPLIT_OFF) guard.add(getString(R.string.strip_split))
         strip.text = "// " + guard.joinToString(" · ")
 
-        heart.connected = running
-        heart.keyColor = parseColor(profile?.color)
 
         if (running) {
             offerAlwaysOn()
@@ -564,6 +654,18 @@ class MainActivity : AppCompatActivity() {
         }
 
         keyValue.text = profile?.keyId ?: getString(R.string.status_no_key)
+        val hidden = store.keyIdHidden() && profile != null
+        eye.text = if (hidden) "◡" else "◉"
+        eye.contentDescription = getString(if (hidden) R.string.key_id_show else R.string.key_id_hide)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            keyValue.setRenderEffect(
+                if (hidden) android.graphics.RenderEffect.createBlurEffect(14f, 14f, android.graphics.Shader.TileMode.CLAMP) else null
+            )
+        } else if (hidden) {
+            keyValue.text = "•".repeat(minOf(profile?.keyId?.length ?: 0, 36))
+        }
+
+        renderServers()
 
         if (error != null) toast(error)
     }

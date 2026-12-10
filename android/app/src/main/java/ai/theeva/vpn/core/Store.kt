@@ -36,6 +36,7 @@ class Store(context: Context) {
         private const val KEY_AUTO_UPDATE = "autoUpdate"
         private const val KEY_AUTO_CONNECT = "autoConnect"
         private const val KEY_ALWAYS_ON_OFFERED = "alwaysOnOffered"
+        private const val KEY_KEY_ID_HIDDEN = "keyIdHidden"
 
         /** DNS через туннель по умолчанию: поверх HTTPS, то есть по TCP. */
         const val DNS_REMOTE_DEFAULT = "https://1.1.1.1/dns-query"
@@ -254,6 +255,10 @@ class Store(context: Context) {
     /** Предложение включить «Постоянный VPN» показываем один раз, а не на каждом подключении. */
     fun alwaysOnOffered(): Boolean = prefs.getBoolean(KEY_ALWAYS_ON_OFFERED, false)
     fun setAlwaysOnOffered() = prefs.edit().putBoolean(KEY_ALWAYS_ON_OFFERED, true).apply()
+
+    /** ID ключа на главном спрятан глазиком (как пароль) — помним между запусками */
+    fun keyIdHidden(): Boolean = prefs.getBoolean(KEY_KEY_ID_HIDDEN, false)
+    fun setKeyIdHidden(value: Boolean) = prefs.edit().putBoolean(KEY_KEY_ID_HIDDEN, value).apply()
 
     /* ------------------------------------------------------------------ */
     /* Личный кабинет                                                      */

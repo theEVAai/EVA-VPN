@@ -1,40 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="status_stopped">NOT PROTECTED</string>
-    <string name="status_starting">CONNECTING</string>
-    <string name="status_stopping">DISCONNECTING</string>
-    <string name="status_connected_short">VPN ON</string>
+    <string name="status_stopped">Not protected</string>
+    <string name="status_starting">Connecting</string>
+    <string name="status_stopping">Disconnecting</string>
+    <string name="status_connected_short">Protected</string>
     <string name="status_connected">Connected: %1$s</string>
     <string name="status_no_key">// no key added</string>
 
     <string name="action_disconnect">Disconnect</string>
     <string name="action_back">Back</string>
 
-    <string name="strip_tunnel">TUNNEL</string>
-    <string name="strip_split">SPLIT</string>
+    <string name="strip_tunnel">tunnel</string>
+    <string name="strip_split">split</string>
 
-    <string name="key_id_label">// KEY ID</string>
+    <string name="key_id_label">// key ID</string>
     <string name="key_id_copied">Key ID copied</string>
 
     <string name="error_no_key">Add an access key first</string>
     <string name="error_no_permission">VPN permission is required</string>
 
-    <string name="menu_title">MENU</string>
-    <string name="menu_keys">Keys</string>
+    <string name="menu_title">Settings</string>
+    <string name="menu_keys">Keys and subscriptions</string>
     <string name="menu_keys_hint">Added: %1$d</string>
-    <string name="menu_rules">Rules</string>
+    <string name="menu_rules">Websites and presets</string>
     <string name="menu_rules_hint">Enabled: %1$d</string>
-    <string name="menu_apps">Apps</string>
+    <string name="menu_apps">Apps skipping VPN</string>
     <string name="menu_apps_exclude">Bypassing the VPN: %1$d</string>
     <string name="menu_apps_include">Using the VPN only: %1$d</string>
-    <string name="menu_settings">Settings</string>
+    <string name="menu_settings">Mode and protection</string>
     <string name="menu_settings_hint">Version, updates, network</string>
-    <string name="menu_account">Account</string>
-    <string name="menu_account_hint">Balance, days, news and keys without copying</string>
     <string name="menu_log">Connection log</string>
     <string name="menu_log_hint">What the core wrote last time</string>
 
-    <string name="keys_title">ACCESS KEYS</string>
+    <string name="keys_title">Keys and subscriptions</string>
     <string name="keys_add_hint">Paste a vless:// key or a subscription link</string>
     <string name="keys_add">ADD</string>
     <string name="keys_loading">LOADING…</string>
@@ -51,7 +49,7 @@
     <string name="keys_from_subscription">subscription</string>
     <string name="keys_from_account">account</string>
 
-    <string name="share_title">SHARE THE KEY</string>
+    <string name="share_title">Share key</string>
     <string name="share_big">FULL SIZE</string>
     <string name="share_send">SHARE</string>
     <string name="share_copy">COPY</string>
@@ -60,20 +58,20 @@
     <string name="share_too_long">The key is too long for a code — send it as a link</string>
     <string name="share_warning">Whoever holds this key goes online with your access. Share it only with people you trust.</string>
 
-    <string name="rules_title">RULES</string>
+    <string name="rules_title">Websites and presets</string>
     <string name="rules_modules">// ready-made sets</string>
     <string name="rules_own">// your own rules</string>
     <string name="rules_add_hint">Address, domain or port</string>
     <string name="rules_empty">No rules of your own yet</string>
     <string name="rules_explain">Type an address — the app works out what it is and tells you below how it understood it.</string>
 
-    <string name="apps_title">APPS</string>
+    <string name="apps_title">Apps skipping VPN</string>
     <string name="apps_mode_off">Everything through the VPN</string>
     <string name="apps_mode_exclude">Selected apps bypass the VPN</string>
     <string name="apps_mode_include">Only selected apps use the VPN</string>
     <string name="apps_hint">Games with anti-cheat are better kept out of the tunnel: a country change mid-session looks to them like a stolen account.</string>
 
-    <string name="settings_title">SETTINGS</string>
+    <string name="settings_title">Mode and protection</string>
     <string name="settings_version_label">// version</string>
     <string name="settings_version">Version %1$s</string>
     <string name="settings_version_idle">Tap check to look for new builds</string>
@@ -108,7 +106,7 @@
     <string name="update_downloading">Hold on a moment, downloading…</string>
     <string name="update_thanks">Thank you for installing the new version!</string>
 
-    <string name="log_title">CONNECTION LOG</string>
+    <string name="log_title">Log</string>
     <string name="log_hint">The last lines the core wrote. If something will not connect, this is where to look.</string>
     <string name="log_refresh">REFRESH</string>
     <string name="log_copy">COPY</string>
@@ -116,7 +114,7 @@
     <string name="log_copied">Log copied</string>
     <string name="log_empty">The log is empty — the tunnel has never started</string>
 
-    <string name="account_title">ACCOUNT</string>
+    <string name="account_title">Account</string>
     <string name="account_login_hint">The same email and password as on the website. After signing in the phone keys arrive on their own — nothing to copy.</string>
     <string name="account_email">Email</string>
     <string name="account_password">Password</string>
@@ -127,7 +125,6 @@
     <string name="account_login_again">SIGN IN AGAIN</string>
     <string name="account_loading">Loading your details…</string>
     <string name="account_no_plan">No plan connected</string>
-    <string name="account_balance">Balance: %1$.2f RUB</string>
     <string name="account_days">Days left: %1$d</string>
     <string name="account_days_unlimited">No time limit</string>
     <string name="account_pull_key">REFRESH KEYS</string>
@@ -142,7 +139,7 @@
     <string name="account_no_browser">No browser found to open the site</string>
     <string name="log_test">TEST THE CONNECTION</string>
     <string name="log_testing">Testing…</string>
-    <string name="status_no_traffic">CONNECTION UNCONFIRMED</string>
+    <string name="status_no_traffic">Connection not confirmed</string>
     <string name="health_tap">Check connection through VPN</string>
     <string name="keys_disconnect_first">Disconnect the VPN before removing the key it runs on</string>
     <string name="health_session_changed">Connection changed. Run the check again.</string>
@@ -155,14 +152,11 @@
 
     <!-- 0.8.0: кабинет, поддержка, выбор сервера, постоянный VPN; тексты из core/ -->
     <string name="ui_language">en</string>
-    <string name="strip_ipv6">IPV6 IN TUNNEL</string>
-    <string name="menu_access_label">// access</string>
+    <string name="strip_ipv6">ipv6 in tunnel</string>
+    <string name="menu_access_label">// app</string>
     <string name="menu_support">Support</string>
     <string name="menu_support_hint">Chat with us — the same as on the website</string>
-    <string name="picker_title">SERVER</string>
-    <string name="picker_main">// main</string>
     <string name="picker_reserve">// backup</string>
-    <string name="picker_reserve_hint">On other machines. For when the main ones are unreachable.</string>
     <string name="picker_switching">Switching: %1$s</string>
     <string name="always_on_title">Always-on VPN</string>
     <string name="always_on_text">Android can start EVA VPN by itself after a reboot and keep traffic from leaving outside the tunnel while it reconnects. In the settings that open, tap the gear next to EVA VPN and turn on “Always-on VPN”, and if you like, “Block connections without VPN”.</string>
@@ -185,7 +179,7 @@
     <string name="account_loyalty_hint">This many people joined after you. Once the number is reached, your balance lasts twice as long.</string>
     <string name="account_top_up">Top up the balance</string>
     <string name="account_top_up_hint">Opens your account on the website</string>
-    <string name="support_title">SUPPORT</string>
+    <string name="support_title">Support</string>
     <string name="support_login_first">Sign in to your account to message support.</string>
     <string name="support_input">Message</string>
     <string name="support_send">SEND</string>
@@ -267,4 +261,23 @@
     <string name="error_update_http">GitHub answered %1$s</string>
     <string name="error_download_http">The download answered %1$s</string>
     <string name="error_download_corrupt">The file is damaged: the checksum did not match</string>
+    <string name="home_servers">// servers</string>
+    <string name="home_all_keys">All keys</string>
+    <string name="home_own_keys">// your own keys</string>
+    <string name="home_empty">No servers yet. Sign in and your subscription servers will appear here.</string>
+    <string name="home_sign_in">Sign in</string>
+    <string name="home_ping_ms">%1$d ms</string>
+    <string name="connect_off">Connect</string>
+    <string name="connect_starting">Connecting…</string>
+    <string name="connect_stopping">Disconnecting…</string>
+    <string name="connect_on">Connected</string>
+    <string name="key_id_hide">Hide key ID</string>
+    <string name="key_id_show">Show key ID</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_account">Account</string>
+    <string name="tab_settings">Settings</string>
+    <string name="menu_connection_label">// connection</string>
+    <string name="menu_keys_label">// keys</string>
+    <string name="account_balance_big">%1$.0f RUB</string>
+    <string name="account_plan">Plan %1$s</string>
 </resources>

@@ -1,5 +1,6 @@
 package ai.theeva.vpn.ui
 
+import ai.theeva.vpn.R
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -27,16 +28,12 @@ class PillToggle @JvmOverloads constructor(
 ) : View(context, attrs, defStyle) {
 
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-    }
     private val knobPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    private val on = Color.parseColor("#1a3dcc")
-    private val offTrack = Color.parseColor("#00000000")
-    private val line = Color.parseColor("#29d8cdb8")
-    private val cream = Color.parseColor("#d8cdb8")
-    private val creamDim = Color.parseColor("#6bd8cdb8")
+    // цвета из палитры: днём и ночью они свои (values / values-night)
+    private val on = Ui.color(context, R.color.blue_2)
+    private val offTrack = Ui.color(context, R.color.line)
+    private val knob = Color.WHITE
 
     /** 0 — выключен, 1 — включён; дробные значения нужны для перехода. */
     private var travel = 0f
@@ -91,7 +88,7 @@ class PillToggle @JvmOverloads constructor(
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val h = Ui.dp(context, 26)
-        val w = Ui.dp(context, 48)
+        val w = Ui.dp(context, 44)
         setMeasuredDimension(
             resolveSize(w, widthMeasureSpec),
             resolveSize(h, heightMeasureSpec)
@@ -106,16 +103,12 @@ class PillToggle @JvmOverloads constructor(
         trackPaint.color = blend(offTrack, on, travel)
         canvas.drawRoundRect(rect, radius, radius, trackPaint)
 
-        strokePaint.color = line
-        strokePaint.strokeWidth = Ui.dp(context, 1).toFloat()
-        canvas.drawRoundRect(rect, radius, radius, strokePaint)
-
-        val knobRadius = radius - Ui.dp(context, 4)
+        val knobRadius = radius - Ui.dp(context, 3)
         val left = rect.left + radius
         val right = rect.right - radius
         val cx = left + (right - left) * travel
 
-        knobPaint.color = blend(creamDim, cream, travel)
+        knobPaint.color = knob
         canvas.drawCircle(cx, rect.centerY(), knobRadius, knobPaint)
     }
 

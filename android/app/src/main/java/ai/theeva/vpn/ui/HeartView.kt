@@ -1,5 +1,6 @@
 package ai.theeva.vpn.ui
 
+import ai.theeva.vpn.R
 import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
@@ -20,6 +21,10 @@ import android.view.animation.LinearInterpolator
  *
  * Удар сделан двойным, как настоящий: короткий сильный толчок, спад,
  * второй послабее, и пауза. Ровная пульсация выглядит механической.
+ *
+ * С 11.12 цвет ключа — это и края, и волны, и скважина (владелец: «вместе с
+ * сердцевиной пусть меняется цвет сердцебиения и краёв»). Выключенное
+ * сердце серое.
  */
 class HeartView @JvmOverloads constructor(
     context: Context,
@@ -57,16 +62,19 @@ class HeartView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** Цвет замочной скважины — метка активного ключа. */
+    /** Цвет активного ключа: края, волны и скважина подключённого сердца. */
     var keyColor: Int = Color.parseColor("#2450e8")
         set(value) {
             field = value
             invalidate()
         }
 
-    private val blue = Color.parseColor("#1a3dcc")
-    private val cream = Color.parseColor("#d8cdb8")
-    private val creamDim = Color.parseColor("#6bd8cdb8")
+    private val inner = Ui.color(context, R.color.heart_inner)
+    private val offFill = Ui.color(context, R.color.line)
+    private val offMark = Ui.color(context, R.color.faint)
+    private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    /** Фаза волны 0..1: расходится от сердца, пока туннель поднят */
+    private var ripple = 0f
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
@@ -120,18 +128,31 @@ class HeartView @JvmOverloads constructor(
         canvas.scale(beat, beat, cx, cy)
 
         if (connected) {
-            outerPaint.color = blue
+            // волна — увеличенный контур, тающий по мере роста
+            for (phase in floatArrayOf(ripple, (ripple + 0.5f) % 1f)) {
+                val scale = 1f + 0.7f * phase
+                ripplePaint.color = keyColor
+                ripplePaint.alpha = (140 * (1f - phase)).toInt()
+                ripplePaint.strokeWidth = strokePaint.strokeWidth
+                canvas.save()
+                canvas.scale(scale, scale, cx, cy)
+                canvas.drawPath(outerPath, ripplePaint)
+                canvas.restore()
+            }
+            outerPaint.color = keyColor
             canvas.drawPath(outerPath, outerPaint)
-            strokePaint.color = blue
+            strokePaint.color = keyColor
             canvas.drawPath(outerPath, strokePaint)
-            innerPaint.color = cream
+            innerPaint.color = inner
             canvas.drawPath(innerPath, innerPaint)
         } else {
-            strokePaint.color = creamDim
+            outerPaint.color = offFill
+            canvas.drawPath(outerPath, outerPaint)
+            strokePaint.color = offMark
             canvas.drawPath(outerPath, strokePaint)
         }
 
-        keyholePaint.color = if (connected) keyColor else creamDim
+        keyholePaint.color = if (connected) keyColor else offMark
         canvas.drawPath(keyholePath, keyholePaint)
 
         canvas.restore()
@@ -150,6 +171,7 @@ class HeartView @JvmOverloads constructor(
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val t = it.animatedFraction
+                ripple = (ripple + 0.012f) % 1f
                 beat = when {
                     t < 0.10f -> 1f + 0.07f * (t / 0.10f)
                     t < 0.22f -> 1.07f - 0.07f * ((t - 0.10f) / 0.12f)

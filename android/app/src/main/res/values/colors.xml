@@ -1,11 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Палитра panda.theeva.ai (владелец 11.12: «чтобы при переходе не особо
+     чувствовалась разница между приложением и сайтом»). Днём — бумажный крем
+     и синий, ночью (values-night) — ночная синева. Имена старые: black — фон,
+     panel — карточка, cream — текст, чтобы не переписывать все экраны. -->
 <resources>
-    <color name="black">#0d0d0d</color>
-    <color name="panel">#101010</color>
-    <color name="cream">#d8cdb8</color>
-    <color name="cream_dim">#6bd8cdb8</color>
-    <color name="blue">#1a3dcc</color>
-    <color name="blue_2">#2450e8</color>
-    <color name="danger">#e0574f</color>
-    <color name="line">#29d8cdb8</color>
+    <color name="black">#e9e3d6</color>
+    <color name="panel">#f1ece1</color>
+    <color name="panel_2">#f6f2e9</color>
+    <color name="cream">#14120f</color>
+    <color name="cream_dim">#6d6455</color>
+    <color name="faint">#9a8f7c</color>
+    <color name="blue">#1b3fd8</color>
+    <color name="blue_2">#1b3fd8</color>
+    <color name="blue_soft">#171b3fd8</color>
+    <color name="danger">#c8433b</color>
+    <color name="good">#1f8a55</color>
+    <color name="warn">#b0701a</color>
+    <color name="line">#ded6c6</color>
+    <color name="heart_inner">#f1ece1</color>
+    <bool name="light_bars">true</bool>
 </resources>

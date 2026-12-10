@@ -6,6 +6,7 @@ import ai.theeva.vpn.core.Reason
 import ai.theeva.vpn.core.Site
 import ai.theeva.vpn.core.Store
 import ai.theeva.vpn.ui.EvaScreenActivity
+import ai.theeva.vpn.ui.TabBar
 import ai.theeva.vpn.ui.Messages
 import ai.theeva.vpn.ui.Tunnel
 import ai.theeva.vpn.ui.Ui
@@ -21,6 +22,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
+import android.graphics.Typeface
 
 /**
  * Личный кабинет.
@@ -38,6 +41,9 @@ class AccountActivity : EvaScreenActivity() {
 
     override val screenTitle: String
         get() = getString(R.string.account_title)
+
+    override val tab: TabBar.Tab
+        get() = TabBar.Tab.ACCOUNT
 
     private lateinit var store: Store
 
@@ -288,51 +294,55 @@ class AccountActivity : EvaScreenActivity() {
         box.addView(card)
     }
 
+    /**
+     * Баланс и тариф одним блоком, как на сайте и в приложении для компьютера
+     * (владелец 11.12: «баланс тарифа совместили в одно»).
+     */
     private fun fillAccount(card: LinearLayout, d: Dashboard) {
         val account = d.account
         card.removeAllViews()
-        card.addView(Ui.row(this, account.name, account.email, null))
-        card.addView(Ui.divider(this))
-        card.addView(
-            Ui.row(
-                this,
-                account.planName ?: getString(R.string.account_no_plan),
-                getString(R.string.account_balance, account.balanceRub),
-                null
-            )
-        )
-        card.addView(Ui.divider(this))
-        card.addView(
-            Ui.row(
-                this,
-                if (account.daysUnlimited) getString(R.string.account_days_unlimited)
-                else getString(R.string.account_days, account.daysLeft),
-                account.expiresAt?.let { getString(R.string.account_until, Messages.date(it)) },
-                null
-            )
-        )
+        val pad = Ui.dp(this, 16)
+        card.setPadding(pad, pad, pad, pad)
+        card.addView(TextView(this).apply {
+            text = account.email ?: account.name
+            textSize = 10f
+            letterSpacing = 0.1f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Ui.color(this@AccountActivity, R.color.faint))
+        })
+        card.addView(TextView(this).apply {
+            text = getString(R.string.account_balance_big, account.balanceRub)
+            textSize = 38f
+            typeface = Ui.display
+            setTextColor(Ui.color(this@AccountActivity, R.color.cream))
+        })
+        val days = when {
+            account.daysUnlimited -> getString(R.string.account_days_unlimited)
+            else -> getString(R.string.account_days, account.daysLeft) +
+                (account.expiresAt?.let { " · " + getString(R.string.account_until, Messages.date(it)) } ?: "")
+        }
+        card.addView(TextView(this).apply {
+            text = (account.planName?.let { getString(R.string.account_plan, it) } ?: getString(R.string.account_no_plan)) + " · " + days
+            textSize = 13.5f
+            setTextColor(Ui.color(this@AccountActivity, R.color.cream_dim))
+            setPadding(0, Ui.dp(this@AccountActivity, 4), 0, 0)
+        })
 
         // Лояльность — главный повод позвать друзей, а сайт человек
         // открывает редко; поэтому и путь к ней, и действующая — здесь
         val loyalty = d.loyalty
-        when {
-            account.isLoyal || loyalty?.active == true -> {
-                card.addView(Ui.divider(this))
-                card.addView(
-                    Ui.row(this, getString(R.string.account_loyalty_active), getString(R.string.account_loyalty_active_hint), null)
-                )
-            }
-            loyalty != null && loyalty.required > 0 -> {
-                card.addView(Ui.divider(this))
-                card.addView(
-                    Ui.row(
-                        this,
-                        getString(R.string.account_loyalty_progress, loyalty.signups, loyalty.required),
-                        getString(R.string.account_loyalty_hint),
-                        null
-                    )
-                )
-            }
+        val loyaltyText = when {
+            account.isLoyal || loyalty?.active == true -> getString(R.string.account_loyalty_active) + " · " + getString(R.string.account_loyalty_active_hint)
+            loyalty != null && loyalty.required > 0 -> getString(R.string.account_loyalty_progress, loyalty.signups, loyalty.required)
+            else -> null
+        }
+        loyaltyText?.let {
+            card.addView(TextView(this).apply {
+                text = it
+                textSize = 12f
+                setTextColor(Ui.color(this@AccountActivity, R.color.cream_dim))
+                setPadding(0, Ui.dp(this@AccountActivity, 6), 0, 0)
+            })
         }
     }
 

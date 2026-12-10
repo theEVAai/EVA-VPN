@@ -27,8 +27,8 @@ android {
         // 23 — минимум, под который собран libbox.aar (см. его манифест).
         minSdk = 23
         targetSdk = 35
-        versionCode = 14
-        versionName = "0.8.1"
+        versionCode = 15
+        versionName = "0.9.0"
 
         ndk {
             // В libbox.aar сейчас только arm64 — это ~95% телефонов.

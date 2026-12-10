@@ -20,6 +20,9 @@ import androidx.core.content.ContextCompat
  * Разметка собирается кодом, а не XML: экранов немного, зато так нет
  * рассинхрона между идентификаторами в файле и в коде, и весь фирменный
  * стиль задан в одном месте.
+ *
+ * С 11.12 стиль — как у сайта и приложения для компьютера: скруглённые
+ * карточки без рамок, заголовки с засечками, обычный регистр на кнопках.
  */
 object Ui {
 
@@ -28,13 +31,27 @@ object Ui {
     fun dp(ctx: Context, value: Int): Int =
         (value * ctx.resources.displayMetrics.density).toInt()
 
+    /** Скруглённая заливка — основа карточек и кнопок. */
+    fun rounded(ctx: Context, colorId: Int, radiusDp: Int): GradientDrawable = GradientDrawable().apply {
+        setColor(color(ctx, colorId))
+        cornerRadius = dp(ctx, radiusDp).toFloat()
+    }
+
+    /** Шрифт заголовков: с засечками, как крупные надписи на сайте. */
+    val display: Typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+
+    /** Полужирный рубленый — названия строк и кнопок. */
+    val medium: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+
     /** Подпись раздела в духе «// что режем». */
     fun label(ctx: Context, text: String): TextView = TextView(ctx).apply {
         this.text = text
-        setTextColor(color(ctx, R.color.cream_dim))
-        textSize = 11f
+        setTextColor(color(ctx, R.color.faint))
+        textSize = 10f
+        letterSpacing = 0.12f
+        isAllCaps = true
         typeface = Typeface.MONOSPACE
-        setPadding(0, dp(ctx, 16), 0, dp(ctx, 8))
+        setPadding(dp(ctx, 4), dp(ctx, 16), 0, dp(ctx, 6))
     }
 
     /** Пояснение обычными словами. */
@@ -49,43 +66,42 @@ object Ui {
     /** Рамка-карточка, в которую складываются строки списка. */
     fun card(ctx: Context): LinearLayout = LinearLayout(ctx).apply {
         orientation = LinearLayout.VERTICAL
-        background = GradientDrawable().apply {
-            setColor(color(ctx, R.color.panel))
-            setStroke(dp(ctx, 1), color(ctx, R.color.line))
-        }
+        background = rounded(ctx, R.color.panel, 16)
+        clipToOutline = true
     }
 
     fun input(ctx: Context, hintText: String): EditText = EditText(ctx).apply {
         hint = hintText
         setHintTextColor(color(ctx, R.color.cream_dim))
         setTextColor(color(ctx, R.color.cream))
-        textSize = 13f
-        typeface = Typeface.MONOSPACE
-        setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
-        background = GradientDrawable().apply {
-            setColor(Color.parseColor("#00000066"))
-            setStroke(dp(ctx, 1), color(ctx, R.color.line))
-        }
+        textSize = 14f
+        setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+        background = rounded(ctx, R.color.panel, 12)
     }
 
     fun primary(ctx: Context, text: String): Button = Button(ctx).apply {
         this.text = text
         setTextColor(Color.WHITE)
-        textSize = 12f
-        typeface = Typeface.MONOSPACE
-        isAllCaps = true
-        background = GradientDrawable().apply { setColor(color(ctx, R.color.blue)) }
+        textSize = 14f
+        typeface = medium
+        isAllCaps = false
+        stateListAnimator = null
+        minHeight = dp(ctx, 48)
+        background = rounded(ctx, R.color.blue_2, 14)
     }
 
     fun ghost(ctx: Context, text: String): Button = Button(ctx).apply {
         this.text = text
         setTextColor(color(ctx, R.color.cream))
-        textSize = 12f
-        typeface = Typeface.MONOSPACE
-        isAllCaps = true
+        textSize = 14f
+        typeface = medium
+        isAllCaps = false
+        stateListAnimator = null
+        minHeight = dp(ctx, 48)
         background = GradientDrawable().apply {
             setColor(Color.TRANSPARENT)
-            setStroke(dp(ctx, 1), color(ctx, R.color.line))
+            cornerRadius = dp(ctx, 14).toFloat()
+            setStroke(dp(ctx, 1), color(ctx, R.color.faint))
         }
     }
 
@@ -99,14 +115,15 @@ object Ui {
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+            setPadding(dp(ctx, 14), dp(ctx, 13), dp(ctx, 14), dp(ctx, 13))
         }
         val texts = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(
             TextView(ctx).apply {
                 this.text = title
                 setTextColor(color(ctx, R.color.cream))
-                textSize = 14f
+                textSize = 15f
+                typeface = medium
             }
         )
         if (!hintText.isNullOrEmpty()) {
@@ -137,7 +154,7 @@ object Ui {
         val arrow = TextView(ctx).apply {
             text = "›"
             textSize = 22f
-            setTextColor(color(ctx, R.color.cream_dim))
+            setTextColor(color(ctx, R.color.faint))
             setPadding(dp(ctx, 8), 0, 0, 0)
         }
         return row(ctx, title, hintText, arrow).apply {
