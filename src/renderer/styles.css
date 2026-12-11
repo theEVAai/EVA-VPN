@@ -282,13 +282,16 @@ body.keyhidden .keyval { filter: blur(5px); user-select: none; }
 body.keyhidden .eye-open { display: none; }
 body.keyhidden .eye-shut { display: block; }
 
-/* ------------------- подключение: ползунок с сердцем ------------------- */
+/* ------------------- подключение: ползунок с сердцем -------------------
+   Форма — как у «Tap to connect» в INCY: короткая круглая дорожка-пилюля.
+   Вместо кружка сердце, и оно чуть крупнее дорожки и выходит за её края
+   (владелец 11.12: «сердечко выходило за грани слайдера»). */
 .connect {
   flex: 0 0 auto;
   position: relative;
   display: flex; align-items: center;
-  width: 100%; height: 62px;
-  padding: 6px;
+  width: 100%; height: 60px;
+  padding: 0 16px;
   border-radius: 22px;
   background: var(--card);
   border: 1px solid var(--line-soft);
@@ -297,27 +300,28 @@ body.keyhidden .eye-shut { display: block; }
 }
 .ctrack {
   position: relative;
-  width: 104px; height: 50px; flex: 0 0 auto;
-  border-radius: 18px;
-  background: var(--card-2);
+  width: 60px; height: 32px; flex: 0 0 auto;
+  border-radius: 16px;
+  background: var(--bg);
   border: 1px solid var(--line);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, .25);
   overflow: visible;
   transition: border-color .4s ease, background .4s ease;
 }
 .cfill {
   position: absolute; inset: 0; border-radius: inherit;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 45%, transparent));
+  background: color-mix(in srgb, var(--accent) 38%, transparent);
   opacity: 0; transition: opacity .4s ease;
 }
 .cthumb {
-  position: absolute; top: 3px; left: 3px;
-  width: 44px; height: 42px;
+  position: absolute; top: -3px; left: -4px;
+  width: 39px; height: 37px;
   display: grid; place-items: center;
   transition: transform .42s cubic-bezier(.3, 1.4, .5, 1);
 }
 .ctext {
-  flex: 1; padding: 0 14px;
-  font-family: var(--head); font-weight: 600; font-size: 15px;
+  flex: 1; padding: 0 16px;
+  font-family: var(--head); font-weight: 600; font-size: 16px;
   color: var(--dim);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   transition: color .3s ease;
@@ -327,22 +331,22 @@ body.keyhidden .eye-shut { display: block; }
 .hsvg { width: 100%; height: 100%; overflow: visible; }
 .h-inner, .gloss rect, .keyhole circle, .keyhole path { stroke: none; }
 /* выключено: серое сердце */
-.h-outer { fill: var(--line); stroke: var(--faint); stroke-width: 3; transition: fill .45s ease, stroke .45s ease; }
-.h-inner { fill: var(--card-2); transition: fill .45s ease; }
+.h-outer { fill: var(--faint); stroke: var(--faint); stroke-width: 3; transition: fill .45s ease, stroke .45s ease; }
+.h-inner { fill: var(--line); transition: fill .45s ease; }
 .gloss rect { fill: #fff; opacity: 0; transition: opacity .45s ease; }
-.keyhole circle, .keyhole path { fill: var(--faint); transition: fill .45s ease; }
+.keyhole circle, .keyhole path { fill: var(--bg); transition: fill .45s ease; }
 .beat { transform-origin: 60px 56px; }
 .rip { fill: none; stroke: var(--accent); stroke-width: 3; opacity: 0; transform-origin: 60px 56px; }
 
 /* подключается: сердце на полпути и дышит */
-body.busy .cthumb { transform: translateX(28px); }
+body.busy .cthumb { transform: translateX(14px); }
 body.busy .h-outer { stroke: var(--accent); animation: pulse-stroke 1.1s ease-in-out infinite; }
 body.busy .keyhole circle, body.busy .keyhole path { fill: var(--accent); animation: breathe 1.1s ease-in-out infinite; }
 @keyframes pulse-stroke { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 @keyframes breathe { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
 
 /* подключено: сердце справа, бьётся; края, волны и заливка — в цвет ключа */
-body.on .cthumb { transform: translateX(56px); }
+body.on .cthumb { transform: translateX(29px); }
 body.on .cfill { opacity: 1; }
 body.on .ctrack { border-color: var(--accent); }
 body.on .connect { border-color: color-mix(in srgb, var(--accent) 55%, transparent); box-shadow: 0 0 26px color-mix(in srgb, var(--accent) 22%, transparent); }

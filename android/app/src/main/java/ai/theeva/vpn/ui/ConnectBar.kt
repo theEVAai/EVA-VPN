@@ -14,6 +14,9 @@ import android.widget.TextView
  * кружка — сердце (владелец 11.12: «перенеси сердечко вниз и сделай его
  * ползунком… оно будет биться, если включаешь; выключаешь — серое»).
  *
+ * Форма — как у «Tap to connect» в INCY: короткая круглая дорожка-пилюля,
+ * а сердце чуть крупнее дорожки и выходит за её края.
+ *
  * Выключено — сердце слева, серое. Подключается — на полпути. Подключено —
  * справа, бьётся, а края дорожки и свечение — в цвет ключа. Нажимается вся
  * плашка целиком: попадать пальцем в сердце не нужно.
@@ -27,8 +30,8 @@ class ConnectBar(context: Context) : LinearLayout(context) {
     private val track = FrameLayout(context)
     private val trackBg = GradientDrawable()
     private val barBg = GradientDrawable()
-    private val trackWidth = Ui.dp(context, 108)
-    private val thumb = Ui.dp(context, 46)
+    private val trackWidth = Ui.dp(context, 60)
+    private val thumb = Ui.dp(context, 39)
     private var state = State.OFF
 
     init {
@@ -36,22 +39,24 @@ class ConnectBar(context: Context) : LinearLayout(context) {
         gravity = Gravity.CENTER_VERTICAL
         clipChildren = false
         clipToPadding = false
-        val pad = Ui.dp(context, 6)
-        setPadding(pad, pad, pad, pad)
+        setPadding(Ui.dp(context, 16), 0, Ui.dp(context, 16), 0)
+        minimumHeight = Ui.dp(context, 60)
         barBg.cornerRadius = Ui.dp(context, 24).toFloat()
         barBg.setColor(Ui.color(context, R.color.panel))
         background = barBg
         isClickable = true
 
-        trackBg.cornerRadius = Ui.dp(context, 19).toFloat()
-        trackBg.setColor(Ui.color(context, R.color.panel_2))
+        trackBg.cornerRadius = Ui.dp(context, 16).toFloat()
+        trackBg.setColor(Ui.color(context, R.color.black))
         track.background = trackBg
         track.clipChildren = false
-        track.addView(heart, FrameLayout.LayoutParams(thumb, Ui.dp(context, 43)).apply {
+        track.clipToPadding = false
+        // сердце крупнее дорожки: вылезает за её края сверху, снизу и слева
+        track.addView(heart, FrameLayout.LayoutParams(thumb, Ui.dp(context, 37)).apply {
             gravity = Gravity.CENTER_VERTICAL
-            leftMargin = Ui.dp(context, 4)
+            leftMargin = -Ui.dp(context, 4)
         })
-        addView(track, LayoutParams(trackWidth, Ui.dp(context, 52)))
+        addView(track, LayoutParams(trackWidth, Ui.dp(context, 32)))
 
         label.textSize = 16f
         label.typeface = Ui.medium
@@ -69,7 +74,7 @@ class ConnectBar(context: Context) : LinearLayout(context) {
     }
 
     private fun render(keyColor: Int = heart.keyColor) {
-        val travel = trackWidth - thumb - Ui.dp(context, 8)
+        val travel = trackWidth - thumb + Ui.dp(context, 8)
         val target = when (state) {
             State.OFF -> 0f
             State.BUSY -> travel / 2f

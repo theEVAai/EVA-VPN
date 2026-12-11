@@ -70,8 +70,10 @@ class HeartView @JvmOverloads constructor(
         }
 
     private val inner = Ui.color(context, R.color.heart_inner)
-    private val offFill = Ui.color(context, R.color.line)
-    private val offMark = Ui.color(context, R.color.faint)
+    // выключенное сердце — сплошное серое, как кружок у обычного тумблера
+    private val offFill = Ui.color(context, R.color.faint)
+    private val offInner = Ui.color(context, R.color.line)
+    private val offHole = Ui.color(context, R.color.black)
     private val ripplePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     /** Фаза волны 0..1: расходится от сердца, пока туннель поднят */
     private var ripple = 0f
@@ -148,11 +150,11 @@ class HeartView @JvmOverloads constructor(
         } else {
             outerPaint.color = offFill
             canvas.drawPath(outerPath, outerPaint)
-            strokePaint.color = offMark
-            canvas.drawPath(outerPath, strokePaint)
+            innerPaint.color = offInner
+            canvas.drawPath(innerPath, innerPaint)
         }
 
-        keyholePaint.color = if (connected) keyColor else offMark
+        keyholePaint.color = if (connected) keyColor else offHole
         canvas.drawPath(keyholePath, keyholePaint)
 
         canvas.restore()
