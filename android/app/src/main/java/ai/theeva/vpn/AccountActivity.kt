@@ -332,7 +332,9 @@ class AccountActivity : EvaScreenActivity() {
         // открывает редко; поэтому и путь к ней, и действующая — здесь
         val loyalty = d.loyalty
         val loyaltyText = when {
-            account.isLoyal || loyalty?.active == true -> getString(R.string.account_loyalty_active) + " · " + getString(R.string.account_loyalty_active_hint)
+            // скидка только на PRO (loyaltyDiscount с сайта); статус без PRO — повод сменить тариф
+            account.loyaltyDiscount -> getString(R.string.account_loyalty_active) + " · " + getString(R.string.account_loyalty_active_hint)
+            account.isLoyal -> getString(R.string.account_loyalty_pro_only)
             loyalty != null && loyalty.required > 0 -> getString(R.string.account_loyalty_progress, loyalty.signups, loyalty.required)
             else -> null
         }

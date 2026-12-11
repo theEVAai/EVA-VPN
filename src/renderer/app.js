@@ -585,10 +585,13 @@ function accountDashHtml(d) {
         `<div class="accbar"><i style="width:${Math.min(100, Math.round((used / plan.trafficGb) * 100))}%"></i></div>`;
   }
 
-  // Лояльность: удвоенные дни — главный повод позвать друзей
+  // Лояльность: удвоенные дни — главный повод позвать друзей. Скидка
+  // действует только на PRO (loyaltyDiscount с сайта); статус без PRO —
+  // повод сменить тариф, а не «дни идут медленнее»
   const loy = d.loyalty;
   let loyalty = '';
-  if (me.isLoyal || (loy && loy.discountActive)) loyalty = t('Лояльность активна: дни идут вдвое медленнее');
+  if (me.loyaltyDiscount) loyalty = t('Лояльность активна: дни идут вдвое медленнее');
+  else if (me.isLoyal) loyalty = t('Лояльность заработана — скидка действует на тарифе PRO');
   else if (loy && loy.required) loyalty = t('Лояльность: друзей ') + (loy.signupsAfterMe || 0) + ' / ' + loy.required;
 
   const news = d.news

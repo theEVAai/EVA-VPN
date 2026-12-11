@@ -280,4 +280,5 @@
     <string name="menu_keys_label">// keys</string>
     <string name="account_balance_big">%1$.0f RUB</string>
     <string name="account_plan">Plan %1$s</string>
+    <string name="account_loyalty_pro_only">Loyalty earned — the discount applies on the PRO plan</string>
 </resources>

@@ -555,6 +555,7 @@
     ' ГБ · без ограничения': ' GB · unlimited',
     'Лояльность активна: дни идут вдвое медленнее': 'Loyalty is on: days run twice as slow',
     'Лояльность: друзей ': 'Loyalty: friends ',
+    'Лояльность заработана — скидка действует на тарифе PRO': 'Loyalty earned — the discount applies on the PRO plan',
     'аккаунт': 'account',
     'Тариф ': 'Plan ',
     'Тариф не выбран': 'No plan selected',

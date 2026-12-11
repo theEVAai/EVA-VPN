@@ -53,12 +53,14 @@ object Site {
         val daysUnlimited: Boolean,
         val expiresAt: String?,
         val isLoyal: Boolean,
+        /** Скидка действует: статус есть и тариф PRO */
+        val loyaltyDiscount: Boolean,
         /** Право на все страны (лояльность, Cosmos): от него зависит состав подписки */
         val allExits: Boolean = false
     )
 
     /** Счётчик лояльности: сколько человек пришло после тебя и сколько нужно. */
-    data class Loyalty(val signups: Int, val required: Int, val active: Boolean)
+    data class Loyalty(val signups: Int, val required: Int)
 
     data class News(val title: String, val body: String)
 
@@ -252,6 +254,7 @@ object Site {
             daysUnlimited = o.optBoolean("daysUnlimited", false),
             expiresAt = o.text("expiresAt"),
             isLoyal = o.optBoolean("isLoyal", false),
+            loyaltyDiscount = o.optBoolean("loyaltyDiscount", false),
             allExits = o.optJSONObject("plan")?.optBoolean("manualServerAllowed", false) ?: false
         )
     }
@@ -282,8 +285,7 @@ object Site {
         if (!r.ok) null
         else Loyalty(
             signups = r.json.optInt("signupsAfterMe", 0),
-            required = r.json.optInt("required", 0),
-            active = r.json.optBoolean("discountActive", false)
+            required = r.json.optInt("required", 0)
         )
     } catch (e: Failure) {
         null

@@ -287,4 +287,5 @@
     <string name="tab_settings">Настройки</string>
     <string name="menu_connection_label">// подключение</string>
     <string name="menu_keys_label">// ключи</string>
+    <string name="account_loyalty_pro_only">Лояльность заработана — скидка действует на тарифе PRO</string>
 </resources>
