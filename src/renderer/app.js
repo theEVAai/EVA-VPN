@@ -711,10 +711,19 @@ let pingBusy = false;
 /** Ключ, на который человек только что нажал: подсвечиваем, пока ядро переключается */
 let pendingKey = null;
 
-/** «🇳🇱 Amsterdam» → флаг и город. Флаг — пара региональных символов в начале. */
+/**
+ * «🇳🇱 Amsterdam» → флаг и город; «VPN 🇩🇪 DE» → код страны DE.
+ * Флаг в начале имени рисуется крупно вместо кружка. Если флаг внутри имени
+ * (так подписаны выходы «VPN …»), в кружке — первая буква кода страны
+ * (владелец 11.12: «Финляндия F, Германия D»): флаг — это пара региональных
+ * символов, их номера в блоке и есть буквы кода.
+ */
 function splitFlag(name) {
-  const m = String(name || '').match(/^\s*((?:\uD83C[\uDDE6-\uDDFF]){2})\s*(.*)$/);
-  return m ? { flag: m[1], title: m[2] || m[1] } : { flag: '', title: String(name || '') };
+  const text = String(name || '');
+  const lead = text.match(/^\s*((?:\uD83C[\uDDE6-\uDDFF]){2})\s*(.*)$/);
+  const pair = text.match(/\uD83C([\uDDE6-\uDDFF])\uD83C([\uDDE6-\uDDFF])/);
+  const code = pair ? String.fromCharCode(pair[1].charCodeAt(0) - 0xDDE6 + 65, pair[2].charCodeAt(0) - 0xDDE6 + 65) : '';
+  return lead ? { flag: lead[1], code, title: lead[2] || lead[1] } : { flag: '', code, title: text };
 }
 
 function pingClass(ms) {
@@ -754,11 +763,11 @@ function renderServers(s) {
     return;
   }
   const row = (p) => {
-    const { flag, title } = splitFlag(p.name);
+    const { flag, code, title } = splitFlag(p.name);
     const ms = pings[p.id];
     const active = p.id === s.activeId;
     return `<button class="srvrow${active ? ' active' : ''}${pendingKey === p.id ? ' pending' : ''}" data-key="${p.id}">` +
-      (flag ? `<span class="sflag">${flag}</span>` : `<span class="sflag none">${esc((title[0] || '?').toUpperCase())}</span>`) +
+      (flag ? `<span class="sflag">${flag}</span>` : `<span class="sflag none">${esc((code[0] || title[0] || '?').toUpperCase())}</span>`) +
       `<span class="sname"><b>${esc(title)}</b></span>` +
       `<span class="sping ${pingClass(ms)}">${ms != null ? ms + t(' мс') : '—'}</span>` +
       '<span class="scheck"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.6 3.6"/></svg></span>' +

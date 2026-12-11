@@ -663,12 +663,24 @@ async function importSiteKey(data) {
       const fromSite = store.profiles.find((x) => x.source === 'site');
       const active = store.activeProfile();
       if (fromSite) store.replaceSubProfiles('site', []);
-      // Человек был на ключе из кабинета (или ни на каком) — ставим первый ключ
-      // подписки, это «Работа». Свой выбор из той же подписки не трогаем.
-      if (!active || (fromSite && active.id === fromSite.id) || !store.activeProfile()) {
-        const first = store.profiles.find((x) => x.source === sub.id);
-        if (first) store.setActive(first.id);
+      // Подписка кабинета у человека одна. Прежняя могла остаться под другой
+      // ссылкой — после переезда vpn.* → panda.* или с другим токеном, — и
+      // её серверы шли в список вторым экземпляром (владелец 11.12: «при
+      // каждом обновлении ключей они раздваиваются»). Новая загружена —
+      // прежние убираем, а выбранный в них сервер находим в новой по имени.
+      const stale = accountSubIds().filter((id) => id !== sub.id);
+      const wasOnStale = active && stale.includes(active.source) ? active.name : null;
+      for (const id of stale) store.removeSub(id);
+      const fresh = store.profiles.filter((x) => x.source === sub.id);
+      if (wasOnStale) {
+        const same = fresh.find((x) => x.name === wasOnStale) || fresh[0];
+        if (same) store.setActive(same.id);
+      } else if (!active || (fromSite && active.id === fromSite.id) || !store.activeProfile()) {
+        // Человек был на ключе из кабинета (или ни на каком) — ставим первый
+        // ключ подписки. Свой выбор из той же подписки не трогаем.
+        if (fresh[0]) store.setActive(fresh[0].id);
       }
+      if (stale.length) markRoutingChanged();
       updateTray();
       return store.activeProfile();
     } catch (e) {
