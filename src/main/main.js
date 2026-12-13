@@ -20,6 +20,7 @@ const t = i18n.t;
 const { Updater } = require('./updater');
 const elevation = require('./elevation');
 const ping = require('./ping');
+const { Failover } = require('./failover');
 
 const isDev = !app.isPackaged;
 const ROOT = path.join(__dirname, '..', '..');
@@ -441,6 +442,26 @@ function invalidateConnection() {
  * and disconnect: while the core is restarting or stopping there is nothing
  * to switch, and the checks below see the state that is actually current.
  */
+/**
+ * Смена сервера по решению автосмены (failover.js) — тем же бесшовным путём, что и
+ * выбор в списке. Не вышло — выбор возвращается к прежнему ключу: туннель на нём
+ * так и остался.
+ */
+async function autoSwitch(profile) {
+  if (!core.canSwitchTo(profile, coreSettings())) return false;
+  const prev = store.data.activeId;
+  store.setActive(profile.id);
+  send('state', snapshot());
+  const res = await switchServer(profile);
+  if (!res.ok) {
+    if (store.data.activeId === profile.id && prev) store.setActive(prev);
+    send('state', snapshot());
+    return false;
+  }
+  updateTray();
+  return true;
+}
+
 function switchServer(profile) {
   const request = connectionRequest;
   return serialize(t('смена сервера'), async () => {
@@ -1191,6 +1212,21 @@ if (!instanceLock) {
     // Проверка ядра — три круга до сервера, в окне — один (ping.js)
     core.on('ping', (p) => send('ping', { delay: ping.fromUrlTest(p.delay) }));
     core.on('log', (l) => send('log', l));
+
+    // Автосмена сервера при сбое — только между серверами подписки кабинета (failover.js)
+    const failover = new Failover({
+      core,
+      candidates: () => {
+        const ids = accountSubIds();
+        return store.profiles.filter((p) => ids.includes(p.source));
+      },
+      active: () => store.activeProfile(),
+      enabled: () => store.settings.autoFailover !== false && intended,
+      switchTo: autoSwitch,
+      log: note,
+      notify: (from, to) => send('toast', { text: t('Сервер ') + from.name + t(' перестал отвечать — переключил на ') + to.name, kind: 'ok' })
+    });
+    core.on('ping', (p) => { failover.onPing(p.delay).catch((e) => note('[автосмена] ' + e.message)); });
 
     adminRights = await netfix.isAdmin();
 

@@ -21,6 +21,8 @@ const DEFAULTS = {
     torrentDirect: false,
     trustedDirect: true,
     killSwitch: true,
+    // Сервер подписки перестал отвечать — уйти на другой сервер той же подписки (failover.js)
+    autoFailover: true,
     vpnPriority: true,
     // IPv6 не режем: у части провайдеров без него ломаются сайты и игры,
     // а утечку через v6 закрывает kill switch
