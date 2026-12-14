@@ -971,7 +971,8 @@ function registerIpc() {
     // соединения, поэтому не делаем его исподтишка: копим и ждём кнопку.
     const configKeys = [
       'blockIpv6', 'tunStack', 'allowLan', 'mixedPort', 'dnsRemote', 'dnsDirect', 'connectTimeout',
-      'blockTrackers', 'ruDirect', 'kodikDirect', 'torrentDirect', 'trustedDirect',
+      'blockTrackers', 'ruDirect', 'kodikDirect', 'deadlockDirect', 'cs2Direct', 'dotaDirect',
+      'torrentDirect', 'trustedDirect',
       'splitMode', 'splitApps', 'coreMode'
     ];
     if (configKeys.includes(key)) markRoutingChanged();

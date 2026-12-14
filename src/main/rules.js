@@ -82,6 +82,17 @@ const TORRENT_APPS = [
   'aria2c.exe', 'motrix.exe', 'mediaget.exe', 'zona.exe'
 ];
 
+/**
+ * Игры Valve мимо VPN (владелец 14.12). Deadlock через туннель грузится и играется, но через
+ * какое-то время начинает дёргаться, пинг растёт до неподвижности, и лечит только перезаход.
+ * Игровой трафик — UDP к ретрансляторам Valve, а у нас он едет внутри TCP-соединения с
+ * сервером: одна потеря задерживает всё, что за ней, очередь копится. Напрямую этого нет.
+ * Ловим по процессу игры: Steam, магазин и всё остальное остаются в туннеле.
+ */
+const DEADLOCK = ['deadlock.exe'];
+const CS2 = ['cs2.exe'];
+const DOTA2 = ['dota2.exe'];
+
 /** Описание тумблеров для интерфейса и для сборки конфига. */
 const MODULES = [
   {
@@ -107,6 +118,27 @@ const MODULES = [
     domains: KODIK
   },
   {
+    key: 'deadlockDirect',
+    action: 'direct',
+    title: 'Deadlock напрямую',
+    hint: 'Через VPN игра со временем начинает дёргаться и пинг растёт до перезахода — пускаем её мимо',
+    processes: DEADLOCK
+  },
+  {
+    key: 'cs2Direct',
+    action: 'direct',
+    title: 'CS2 напрямую',
+    hint: 'Матчи Counter-Strike 2 идут мимо VPN — без лишней задержки и рывков',
+    processes: CS2
+  },
+  {
+    key: 'dotaDirect',
+    action: 'direct',
+    title: 'Dota 2 напрямую',
+    hint: 'Матчи Dota 2 идут мимо VPN — без лишней задержки и рывков',
+    processes: DOTA2
+  },
+  {
     key: 'torrentDirect',
     action: 'direct',
     title: 'Торренты мимо VPN',
@@ -124,4 +156,4 @@ const MODULES = [
   }
 ];
 
-module.exports = { MODULES, TRACKERS, RU_SUFFIX, RU_DIRECT, KODIK, APPLE, TORRENT_APPS };
+module.exports = { MODULES, TRACKERS, RU_SUFFIX, RU_DIRECT, KODIK, APPLE, TORRENT_APPS, DEADLOCK, CS2, DOTA2 };

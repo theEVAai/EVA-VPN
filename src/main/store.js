@@ -5,6 +5,10 @@ const fs = require('fs');
 const path = require('path');
 const { normalizeRule, validateRules } = require('./domain-rules');
 
+// Номер набора умолчаний. Растёт, когда умолчание надо сменить и у тех, кто уже ставил
+// приложение: перевод делается один раз (load), дальше выбор человека сохраняется
+const SETTINGS_REV = 2;
+
 const DEFAULTS = {
   profiles: [],
   subs: [],
@@ -16,8 +20,13 @@ const DEFAULTS = {
     autoConnect: true,
     autoStart: true,
     blockTrackers: true,
-    ruDirect: true,
+    // Российские сайты по умолчанию идут в туннель (владелец 14.12): входящий сервер каскада
+    // сам отпускает их из России с российским адресом; включить можно в «Правилах», выбор сохраняется
+    ruDirect: false,
     kodikDirect: true,
+    deadlockDirect: true,
+    cs2Direct: true,
+    dotaDirect: true,
     torrentDirect: false,
     trustedDirect: true,
     killSwitch: true,
@@ -43,7 +52,8 @@ const DEFAULTS = {
     language: 'auto',             // auto | ru | en
     coreMode: 'auto',             // auto | sing-box | xray — см. xray.js
     minimizeToTray: true,
-    siteBase: ''            // пусто = https://panda.theeva.ai
+    siteBase: '',            // пусто = https://panda.theeva.ai
+    settingsRev: SETTINGS_REV
   }
 };
 
@@ -55,6 +65,7 @@ class Store {
     this.firstRun = !fs.existsSync(this.file);
     this.data = JSON.parse(JSON.stringify(DEFAULTS));
     this.load();
+    if (this.migrated) this.save();
   }
 
   load() {
@@ -65,6 +76,11 @@ class Store {
       for (const key of Object.keys(DEFAULTS.settings)) {
         if (parsed.settings && key in parsed.settings) known[key] = parsed.settings[key];
       }
+      // Набор 2 (14.12): «Российские сайты мимо VPN» выключается у всех один раз
+      const rev = Number(known.settingsRev) || 1;
+      if (rev < 2) known.ruDirect = false;
+      this.migrated = rev < SETTINGS_REV;
+      known.settingsRev = SETTINGS_REV;
       this.data = {
         profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
         subs: Array.isArray(parsed.subs) ? parsed.subs : [],

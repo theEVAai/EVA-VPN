@@ -258,6 +258,15 @@
     'Починить Kodik': 'Fix Kodik',
     'Плеер аниме и фильмов не отдаёт видео через прокси — пускаем напрямую':
       'The anime and film player refuses to serve video over a proxy — we let it go direct',
+    'Deadlock напрямую': 'Deadlock direct',
+    'Через VPN игра со временем начинает дёргаться и пинг растёт до перезахода — пускаем её мимо':
+      'Over a VPN the game starts to stutter after a while and ping climbs until you rejoin — it goes direct instead',
+    'CS2 напрямую': 'CS2 direct',
+    'Матчи Counter-Strike 2 идут мимо VPN — без лишней задержки и рывков':
+      'Counter-Strike 2 matches bypass the VPN — no extra delay or stutter',
+    'Dota 2 напрямую': 'Dota 2 direct',
+    'Матчи Dota 2 идут мимо VPN — без лишней задержки и рывков':
+      'Dota 2 matches bypass the VPN — no extra delay or stutter',
     'Торренты мимо VPN': 'Torrents bypass the VPN',
     'Раздача и закачка идут напрямую через провайдера. Разгружает туннель, но ваш настоящий адрес виден каждому участнику раздачи':
       'Seeding and downloading go straight through your provider. It unloads the tunnel, but every peer in the swarm sees your real address',
