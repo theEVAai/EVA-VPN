@@ -57,6 +57,16 @@ const DEFAULTS = {
   }
 };
 
+/**
+ * Тот же ли это ключ подписки: по ссылке, а если её сменили (новый ключ
+ * шифрования, другой адрес) — по типу, имени, адресу и порту. Так же
+ * replaceSubProfiles узнаёт ключ при обновлении подписки.
+ */
+function sameKey(a, b) {
+  if (a.link && a.link === b.link) return true;
+  return a.type === b.type && a.name === b.name && a.server === b.server && a.port === b.port;
+}
+
 class Store {
   constructor(dir) {
     this.file = path.join(dir, 'settings.json');
@@ -152,10 +162,24 @@ class Store {
     return true;
   }
 
-  removeProfile(id) {
+  /** keepSub — подписку не убирать, даже если удалён последний её ключ (подписка кабинета: сайт завёл бы её снова). */
+  removeProfile(id, keepSub = false) {
     const idx = this.data.profiles.findIndex((p) => p.id === id);
     if (idx < 0) return false;
-    this.data.profiles.splice(idx, 1);
+    const [gone] = this.data.profiles.splice(idx, 1);
+    // Ключ из подписки при следующем её обновлении пришёл бы снова (владелец
+    // 14.12: «удалил половину — после перезапуска вернулись все»). Запоминаем
+    // его в подписке как скрытый; удалён последний её ключ — человеку не
+    // нужна вся подписка, убираем и её
+    const sub = this.data.subs.find((s) => s.id === gone.source);
+    if (sub) {
+      if (keepSub || this.data.profiles.some((p) => p.source === sub.id)) {
+        const mark = { link: gone.link, type: gone.type, name: gone.name, server: gone.server, port: gone.port };
+        sub.hidden = (sub.hidden || []).filter((h) => !sameKey(h, mark)).concat(mark);
+      } else {
+        this.data.subs = this.data.subs.filter((s) => s.id !== sub.id);
+      }
+    }
     if (this.data.activeId === id) {
       this.data.activeId = this.data.profiles.length ? this.data.profiles[0].id : null;
     }
@@ -192,6 +216,8 @@ class Store {
 
   /** Заменяет все профили подписки на новые. */
   replaceSubProfiles(subId, list) {
+    const hidden = this.data.subs.find((s) => s.id === subId)?.hidden || [];
+    if (hidden.length) list = list.filter((p) => !hidden.some((h) => sameKey(h, p)));
     const active = this.activeProfile();
     const remaining = this.profiles.filter((p) => p.source === subId);
     const others = this.profiles.filter((p) => p.source !== subId);
@@ -221,6 +247,12 @@ class Store {
     }
     this.save();
     return list.length;
+  }
+
+  /** Подписку добавили заново вручную — скрытые в ней ключи человек хочет обратно. */
+  unhideSub(id) {
+    const sub = this.data.subs.find((s) => s.id === id);
+    if (sub && sub.hidden) { delete sub.hidden; this.save(); }
   }
 
   addSub(url, name) {

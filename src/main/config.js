@@ -374,6 +374,10 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
       routeRules.push({ protocol: mod.protocols.slice(), action: 'route', outbound: 'direct' });
       byWho = true;
     }
+    // Адреса — подстраховка правила по процессу (игры Valve: ретрансляторы матчей)
+    if (mod.cidrs && mod.cidrs.length) {
+      routeRules.push({ ip_cidr: mod.cidrs.slice(), action: 'route', outbound: 'direct' });
+    }
     if (byWho) continue;
 
     const rule = { action: 'route', outbound: 'direct' };

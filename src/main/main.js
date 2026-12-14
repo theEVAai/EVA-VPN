@@ -680,6 +680,12 @@ async function importSiteKey(data) {
   if (data.stableUrl) {
     try {
       const sub = store.addSub(data.stableUrl, 'EVA');
+      // Ссылка кабинета сменилась — скрытые человеком серверы прежней подписки
+      // остаются скрытыми и в новой
+      const carried = store.data.subs
+        .filter((s) => s.id !== sub.id && accountSubIds().includes(s.id) && s.hidden)
+        .flatMap((s) => s.hidden);
+      if (carried.length) sub.hidden = (sub.hidden || []).concat(carried);
       await updateSub(sub);
       const fromSite = store.profiles.find((x) => x.source === 'site');
       const active = store.activeProfile();
@@ -795,6 +801,7 @@ function registerIpc() {
     if (/^https?:\/\//i.test(raw)) {
       try {
         const sub = store.addSub(raw, new URL(raw).hostname);
+        store.unhideSub(sub.id);
         const n = await updateSub(sub);
         return { ok: true, added: n, kind: 'sub' };
       } catch (e) {
@@ -862,7 +869,8 @@ function registerIpc() {
 
   ipcMain.handle('keys:remove', async (_e, id) => {
     const wasActive = store.data.activeId === id;
-    store.removeProfile(id);
+    const source = store.profiles.find((p) => p.id === id)?.source;
+    store.removeProfile(id, accountSubIds().includes(source));
     markRoutingChanged();
     updateTray();
     // The key we were on is gone: the window already shows the next one as

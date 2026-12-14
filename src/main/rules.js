@@ -88,7 +88,11 @@ const TORRENT_APPS = [
  * Игровой трафик — UDP к ретрансляторам Valve, а у нас он едет внутри TCP-соединения с
  * сервером: одна потеря задерживает всё, что за ней, очередь копится. Напрямую этого нет.
  * Ловим по процессу игры: Steam, магазин и всё остальное остаются в туннеле.
+ * Плюс адреса ретрансляторов Valve, через которые идут матчи (valve-relays.json,
+ * обновляет scripts/update-valve-relays.mjs): ядро не всегда узнаёт процесс у
+ * UDP-соединения, а мимо ретранслятора к игре не попасть.
  */
+const RELAYS = require('./valve-relays.json');
 const DEADLOCK = ['deadlock.exe'];
 const CS2 = ['cs2.exe'];
 const DOTA2 = ['dota2.exe'];
@@ -122,21 +126,24 @@ const MODULES = [
     action: 'direct',
     title: 'Deadlock напрямую',
     hint: 'Через VPN игра со временем начинает дёргаться и пинг растёт до перезахода — пускаем её мимо',
-    processes: DEADLOCK
+    processes: DEADLOCK,
+    cidrs: RELAYS.deadlock
   },
   {
     key: 'cs2Direct',
     action: 'direct',
     title: 'CS2 напрямую',
     hint: 'Матчи Counter-Strike 2 идут мимо VPN — без лишней задержки и рывков',
-    processes: CS2
+    processes: CS2,
+    cidrs: RELAYS.cs2
   },
   {
     key: 'dotaDirect',
     action: 'direct',
     title: 'Dota 2 напрямую',
     hint: 'Матчи Dota 2 идут мимо VPN — без лишней задержки и рывков',
-    processes: DOTA2
+    processes: DOTA2,
+    cidrs: RELAYS.dota2
   },
   {
     key: 'torrentDirect',
