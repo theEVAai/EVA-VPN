@@ -39,7 +39,10 @@ const RU_DIRECT = [
   'avito.ru', 'ozon.ru', 'wildberries.ru', 'wb.ru',
   'kinopoisk.ru', 'rutube.ru', 'dzen.ru', 'rambler.ru',
   'rbc.ru', 'ria.ru', 'tass.ru', 'hh.ru', 'cian.ru', 'dns-shop.ru',
-  'centraluniversity.ru', 'cu.ru', 'kondrashov-lab.ru'
+  'centraluniversity.ru', 'cu.ru', 'kondrashov-lab.ru',
+  // Российские защиты от ботов: проверка открывается до самого сайта, и без неё
+  // сайт висит на заглушке (СДЕК — servicepipe.tech)
+  'servicepipe.tech', 'qrator.net'
 ];
 
 /** Плеер Kodik: через прокси видео не отдаётся. */
@@ -112,7 +115,10 @@ const MODULES = [
     title: 'Российские сайты мимо VPN',
     hint: '.ru, .su, .рф, банки, госуслуги, маркетплейсы — быстрее и без блокировок за иностранный адрес',
     suffixes: RU_SUFFIX,
-    domains: RU_DIRECT
+    domains: RU_DIRECT,
+    // Плюс всё, что стоит на российских адресах, под любым доменом: выходы его
+    // всё равно закрывают (core/srss/geoip-ru.srs, scripts/fetch-core.mjs)
+    ruleSet: 'geoip-ru'
   },
   {
     key: 'kodikDirect',

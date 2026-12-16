@@ -4,6 +4,7 @@
  * Схема — sing-box 1.12+ (новые DNS-сервера, route actions, rule_set).
  */
 
+const fs = require('fs');
 const path = require('path');
 const { MODULES } = require('./rules');
 const { t } = require('../renderer/i18n');
@@ -385,6 +386,13 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
     if (mod.domains) rule.domain_suffix = (rule.domain_suffix || []).concat(mod.domains);
     routeRules.push(rule);
     dnsRules.push({ domain_suffix: rule.domain_suffix.slice(), action: 'route', server: 'dns-direct' });
+    // Набора нет (сборка без fetch-core) — ядро не запустилось бы, правило пропускаем
+    if (mod.ruleSet && srss && fs.existsSync(path.join(srss, mod.ruleSet + '.srs'))) {
+      if (!ruleSets.some((r) => r.tag === mod.ruleSet)) {
+        ruleSets.push({ type: 'local', tag: mod.ruleSet, format: 'binary', path: path.join(srss, mod.ruleSet + '.srs') });
+      }
+      routeRules.push({ rule_set: [mod.ruleSet], action: 'route', outbound: 'direct' });
+    }
   }
 
   for (const mod of MODULES.filter((m) => m.action === 'reject')) {

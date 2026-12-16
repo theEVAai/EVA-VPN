@@ -23,8 +23,13 @@ const ZIP_URL = `https://github.com/SagerNet/sing-box/releases/download/v${VERSI
 const XRAY_VERSION = process.argv[3] || '26.11.9';
 const XRAY_URL = `https://github.com/XTLS/Xray-core/releases/download/v${XRAY_VERSION}/Xray-windows-64.zip`;
 
+// Наборы правил SagerNet (тот же автор, что и у ядра). geoip-ru — российские
+// адреса для «Российские сайты мимо VPN»: часть российских сервисов стоит на
+// доменах не в .ru (защита СДЕК — servicepipe.tech), а выходы закрывают всё
+// российское, и такой кусок сайта через VPN не открывается (владелец 16.12)
 const RULE_SETS = [
-  'geosite-private'
+  { name: 'geosite-private', repo: 'sing-geosite' },
+  { name: 'geoip-ru', repo: 'sing-geoip' }
 ];
 
 async function download(url, dest) {
@@ -84,11 +89,11 @@ try {
 
   for (const rs of RULE_SETS) {
     await download(
-      `https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/${rs}.srs`,
-      path.join(SRSS, rs + '.srs')
+      `https://raw.githubusercontent.com/SagerNet/${rs.repo}/rule-set/${rs.name}.srs`,
+      path.join(SRSS, rs.name + '.srs')
     );
   }
-  console.log('✓ наборы правил:', RULE_SETS.join(', '));
+  console.log('✓ наборы правил:', RULE_SETS.map((rs) => rs.name).join(', '));
 
   fs.rmSync(tmp, { recursive: true, force: true });
   console.log('Готово →', CORE);
