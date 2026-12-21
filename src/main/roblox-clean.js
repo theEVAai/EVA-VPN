@@ -62,6 +62,11 @@ function listReal(dir) {
   } catch { return []; }
 }
 
+/** Одна папка бывает записана по-разному (C:\Users\RUNNER~1): сравниваем настоящие пути. */
+function fullPath(dir) {
+  try { return fs.realpathSync.native(dir).toLowerCase(); } catch { return path.resolve(dir).toLowerCase(); }
+}
+
 async function robloxRunning() {
   const r = await netfix.runCmd('tasklist', ['/FO', 'CSV', '/NH'], 10000);
   // Список не получили — считаем, что запущен: лучше почистить позже
@@ -223,11 +228,11 @@ class RobloxCleaner extends EventEmitter {
     for (const entry of listReal(attachments)) if (entry.isDirectory()) scan(path.join(attachments, entry.name), PLAYER_LOG);
 
     // Лаунчер может стоять где угодно, но в чужие профили Windows не заходим
-    const users = path.dirname(os.homedir()).toLowerCase() + path.sep;
-    const mine = os.homedir().toLowerCase() + path.sep;
+    const mine = fullPath(os.homedir());
+    const users = path.dirname(mine) + path.sep;
     for (const root of await this.roots()) {
-      const at = path.resolve(root).toLowerCase() + path.sep;
-      if (at.startsWith(users) && !at.startsWith(mine)) continue;
+      const at = fullPath(root) + path.sep;
+      if (at.startsWith(users) && !at.startsWith(mine + path.sep)) continue;
       scan(path.join(root, 'Logs'), LAUNCHER_LOG);
     }
     return found;
