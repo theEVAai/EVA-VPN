@@ -275,7 +275,8 @@ try {
     await evaluate('document.getElementById("robloxGuard").click()');
     await click('#robloxOff');
     await waitFor(async () => (await snapshot()).settings.robloxGuard === false, 'Roblox protection off');
-    assert.equal(await evaluate('document.getElementById("robloxState").hidden'), true);
+    // Окно перерисуется, когда Windows снимет правила: на настоящем брандмауэре это доли секунды
+    await waitFor(async () => await evaluate('document.getElementById("robloxState").hidden'), 'settings follow the switch');
     await evaluate('document.getElementById("robloxGuard").click()');
     await waitFor(async () => (await snapshot()).settings.robloxGuard === true, 'Roblox protection on');
     record('Roblox protection is on by default and turns off only after a confirmation');
