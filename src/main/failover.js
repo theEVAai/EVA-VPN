@@ -12,11 +12,13 @@
  * Лечится уходом на другой сервер — переключение у нас бесшовное (селектор
  * в ядре), открытые соединения на живом сервере не рвутся.
  *
- * Как решаем. Ядро раз в 30 с меряет задержку через активный ключ
- * (core 'ping'). Сбой — два замера подряд без ответа или со скачком: втрое
+ * Как решаем. Ядро раз в 30 с (при открытом Roblox — раз в 10) меряет задержку
+ * через активный ключ (core 'ping'), а не получив ответа, переспрашивает через
+ * секунду. Сбой — два замера подряд без ответа или со скачком: втрое
  * выше обычного и не меньше чем на 400 мс. Тогда меряем остальные серверы
  * подписки кабинета и уходим на самый быстрый. Брошенный сервер 10 минут не
- * предлагаем, сами не переключаемся чаще раза в 2 минуты — чтобы не устроить
+ * предлагаем, сами не переключаемся чаще раза в 2 минуты (с совсем замолчавшего —
+ * раза в 20 секунд) — чтобы не устроить
  * ту самую карусель переподключений.
  *
  * Только серверы подписки кабинета: свои ключи человека мы не знаем и не
@@ -29,6 +31,8 @@ const STRIKES = 2;
 const SPIKE_FACTOR = 3;
 const SPIKE_MIN_MS = 400;
 const COOLDOWN_MS = 2 * 60 * 1000;
+/** Сервер молчит совсем — ждать две минуты незачем: пауза только от карусели. */
+const DEAD_COOLDOWN_MS = 20 * 1000;
 const PENALTY_MS = 10 * 60 * 1000;
 const HISTORY = 5;
 
@@ -39,7 +43,7 @@ class Failover {
    * @param {() => object[]} o.candidates  серверы подписки кабинета
    * @param {() => object|null} o.active  активный ключ
    * @param {() => boolean} o.enabled  настройка «автосмена» включена
-   * @param {(p: object) => Promise<boolean>} o.switchTo  бесшовная смена
+   * @param {(p: object, o: {previousDead: boolean}) => Promise<boolean>} o.switchTo  бесшовная смена
    * @param {(text: string) => void} o.log
    * @param {(from: object, to: object) => void} o.notify
    */
@@ -81,13 +85,13 @@ class Failover {
     this.strikes += 1;
     if (this.strikes < STRIKES) return;
     this.strikes = 0;
-    await this.failOver(active, delay == null ? 'не отвечает' : `задержка ${delay} мс при обычной ${base}`);
+    await this.failOver(active, delay == null ? 'не отвечает' : `задержка ${delay} мс при обычной ${base}`, delay == null);
   }
 
-  async failOver(active, reason) {
+  async failOver(active, reason, dead = false) {
     if (this.busy || !this.enabled()) return;
     const now = this.now();
-    if (now - this.lastSwitch < COOLDOWN_MS) return;
+    if (now - this.lastSwitch < (dead ? DEAD_COOLDOWN_MS : COOLDOWN_MS)) return;
     for (const [id, until] of this.penalty) if (until <= now) this.penalty.delete(id);
     const pool = this.candidates().filter((p) => p.id !== active.id && !this.penalty.has(p.id));
     if (!pool.length) return;
@@ -105,7 +109,7 @@ class Failover {
         return;
       }
       if (this.active()?.id !== active.id) return; // человек успел выбрать сам
-      if (await this.switchTo(best.p)) {
+      if (await this.switchTo(best.p, { previousDead: dead })) {
         this.penalty.set(active.id, now + PENALTY_MS);
         this.lastSwitch = this.now();
         this.reset();
@@ -118,4 +122,4 @@ class Failover {
   }
 }
 
-module.exports = { Failover, STRIKES, COOLDOWN_MS, PENALTY_MS };
+module.exports = { Failover, STRIKES, COOLDOWN_MS, DEAD_COOLDOWN_MS, PENALTY_MS };

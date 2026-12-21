@@ -1,7 +1,7 @@
 {
   "name": "eva-vpn",
   "productName": "EVA VPN",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "EVA VPN — простой клиент VLESS/Reality для Windows",
   "main": "src/main/main.js",
   "author": "theeva.ai",
@@ -17,6 +17,8 @@
     "check:xray": "node scripts/check-xray.mjs",
     "check:syntax": "node scripts/check-syntax.mjs",
     "check:ui": "node scripts/check-ui.mjs",
+    "check:roblox": "node scripts/check-roblox.mjs",
+    "check:roblox-firewall": "node scripts/check-roblox-firewall.mjs",
     "check:network": "node scripts/check-network.mjs",
     "icons": "python scripts/make-icons.py"
   },

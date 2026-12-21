@@ -50,6 +50,13 @@ object ConfigBuilder {
      */
     const val PROBE_PORT = 39280
 
+    /**
+     * Отдельный выход для Roblox. Начинает закрытым (ROBLOX_HOLD ведёт в никуда)
+     * и открывается службой, когда известно, что адрес сервера не российский.
+     */
+    const val ROBLOX_OUTBOUND = "roblox"
+    const val ROBLOX_HOLD = "roblox-hold"
+
     const val TUN_IPV4 = "172.19.0.1/30"
     const val TUN_IPV6 = "fdfe:dcba:9876::1/126"
 
@@ -76,7 +83,9 @@ object ConfigBuilder {
         /** Правила, заведённые человеком. */
         val userRules: List<UserRule> = emptyList(),
         /** Обходить частные адреса локальной сети. */
-        val bypassPrivate: Boolean = true
+        val bypassPrivate: Boolean = true,
+        /** Roblox только через сервер и только после проверки его страны (Roblox.kt). */
+        val robloxGuard: Boolean = false
     )
 
     /* ------------------------------------------------------------------ */
@@ -208,6 +217,12 @@ object ConfigBuilder {
         val routeRules = JSONArray()
         val dnsRules = JSONArray()
 
+        // Проверка идёт на сервер, что бы ни стояло в правилах ниже: иначе
+        // она ответила бы не про туннель
+        routeRules.put(
+            JSONObject().put("inbound", arr(listOf("probe-in"))).put("action", "route").put("outbound", "proxy")
+        )
+
         /* --- разбор и перехват DNS --- */
         // Разбор нужен целиком, включая UDP: без него правило protocol=dns
         // не срабатывает, имена перестают решаться и не открывается ничего.
@@ -215,6 +230,26 @@ object ConfigBuilder {
         routeRules.put(JSONObject().put("action", "sniff"))
         routeRules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
         routeRules.put(JSONObject().put("protocol", "dns").put("action", "hijack-dns"))
+
+        /* --- Roblox: раньше любых «напрямую» --- */
+        if (o.robloxGuard) {
+            // Запрет, который человек поставил на сам Roblox, остаётся главнее
+            for (rule in o.userRules.filter { it.enabled && it.action == RuleAction.REJECT }) {
+                val u = Patterns.understand(rule.pattern)
+                if (u.kind != PatternKind.DOMAIN_SUFFIX) continue
+                if (Roblox.DOMAINS.none { u.value == it || u.value.endsWith(".$it") }) continue
+                routeRule(rule.action, suffixes = listOf(u.value))?.let { routeRules.put(it) }
+                dnsRule(rule.action, suffixes = listOf(u.value))?.let { dnsRules.put(it) }
+            }
+            val match = listOf(
+                JSONObject().put("package_name", arr(Roblox.PACKAGES)),
+                JSONObject().put("domain_suffix", arr(Roblox.DOMAINS)),
+                JSONObject().put("ip_cidr", arr(Roblox.CIDRS))
+            )
+            for (m in match) routeRules.put(m.put("action", "route").put("outbound", ROBLOX_OUTBOUND))
+            // Имена Roblox спрашиваем только через сервер
+            dnsRule(RuleAction.PROXY, suffixes = Roblox.DOMAINS)?.let { dnsRules.put(it) }
+        }
 
         /* --- локальная сеть мимо туннеля --- */
         if (o.bypassPrivate) {
@@ -340,6 +375,19 @@ object ConfigBuilder {
         val outbounds = JSONArray()
             .put(buildOutbound(profile, "proxy", o.connectTimeout))
             .put(JSONObject().put("type", "direct").put("tag", "direct"))
+        if (o.robloxGuard) {
+            outbounds.put(
+                JSONObject().put("type", "socks").put("tag", ROBLOX_HOLD)
+                    .put("server", "127.0.0.1").put("server_port", 9)
+            )
+            outbounds.put(
+                JSONObject().put("type", "selector").put("tag", ROBLOX_OUTBOUND)
+                    .put("outbounds", arr(listOf(ROBLOX_HOLD, "proxy")))
+                    .put("default", ROBLOX_HOLD)
+                    // закрыли выход — живые соединения игры рвутся сразу
+                    .put("interrupt_exist_connections", true)
+            )
+        }
 
         val route = JSONObject()
             .put("rules", routeRules)

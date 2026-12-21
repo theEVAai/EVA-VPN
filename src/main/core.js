@@ -7,13 +7,34 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const { buildConfig, buildOutbound, TUN_IPV4 } = require('./config');
+const { buildConfig, buildOutbound, TUN_IPV4, ROBLOX_OUTBOUND, ROBLOX_HOLD, ROBLOX_EXIT, robloxHome } = require('./config');
 const { profileTag } = require('./domain-rules');
 const netfix = require('./netfix');
+const { isRobloxConnection, BLOCKED_COUNTRIES } = require('./roblox');
 const { needsXray, buildXrayConfig } = require('./xray');
 const { t } = require('../renderer/i18n');
 
 const LOG_LIMIT = 500;
+
+/** Проверка связи: обычно раз в полминуты, пока открыт Roblox — чаще. */
+const PING_EVERY_MS = 30000;
+const PING_EVERY_ROBLOX_MS = 10000;
+/** Сервер промолчал — переспрашиваем сразу, а не через полминуты (failover.js ждёт двух молчаний). */
+const PING_CONFIRM_MS = 1000;
+
+/** Страну выхода сверяем заново: у сервера мог смениться выход. */
+const EXIT_RECHECK_MS = 5 * 60 * 1000;
+const EXIT_RETRY_MS = [1000, 2000, 5000, 10000, 30000];
+/** Сколько ждать чистку следов Roblox, прежде чем открыть его. */
+const CLEAN_TIMEOUT_MS = 5000;
+/**
+ * Кто говорит страну. Две независимые базы адресов: один и тот же сервер они
+ * порой относят к разным странам, а какой пользуется Roblox, неизвестно.
+ */
+const EXIT_SOURCES = [
+  { url: 'https://www.cloudflare.com/cdn-cgi/trace', parse: (s) => (/^loc=([A-Z]{2})$/m.exec(s) || [])[1] },
+  { url: 'https://ipinfo.io/country', parse: (s) => (/^([A-Z]{2})$/.exec(s.trim()) || [])[1] }
+];
 
 /** Свободный порт на loopback: система выдаёт его сама, мы сразу отпускаем. */
 function portOpen(port) {
@@ -81,6 +102,17 @@ class Core extends EventEmitter {
     this.xrayPorts = {};
     this.pendingXray = null;
     this.xrayRun = null;
+    // Roblox только через VPN: null — защита выключена, иначе
+    // { state: 'held' | 'open' | 'blocked', country, via, pinned }
+    // via — выход сервера Roblox, null — закреплённого сервера в ядре нет.
+    // pinned — сервер закреплён: смена активного сервера Roblox не касается
+    this.roblox = null;
+    this.beforeRobloxOpen = null;   // (страны) => Promise: чистка следов прежней страны (roblox-clean.js)
+    this.robloxTurn = 0;            // растёт с каждой сменой сервера: старая проверка не откроет новый
+    this.robloxQueue = Promise.resolve();
+    this.robloxTimer = null;
+    this.robloxLive = false;        // через туннель сейчас идёт Roblox
+    this.exitPort = 0;
   }
 
   log(line) {
@@ -111,6 +143,7 @@ class Core extends EventEmitter {
   withDirectPort(settings, profile) {
     const extra = { xrayPorts: this.xrayPortsFor(settings, profile), xrayExe: this.paths.xrayExe };
     if (this.directPort) extra.directPort = this.directPort;
+    if (this.exitPort) extra.exitPort = this.exitPort;
     return Object.assign({}, settings, extra);
   }
 
@@ -334,6 +367,7 @@ class Core extends EventEmitter {
     // приложения, чтобы конфиг между запусками не менялся и проверка ядром
     // не повторялась зря
     if (!this.directPort) this.directPort = await freeLoopbackPort();
+    while (!this.exitPort || this.exitPort === this.directPort) this.exitPort = await freeLoopbackPort();
     // Ключи второго ядра: порты и проверка самим Xray — тоже до того, как
     // тронут работающий туннель
     const droppedByXray = await this.prepareXray(profile, Object.assign({}, settings, { profiles }), signal);
@@ -421,9 +455,25 @@ class Core extends EventEmitter {
    * firewall rules are not touched, and connections that are already open
    * keep going (interrupt_exist_connections is off in the config).
    */
-  async switchTo(profile) {
+  async switchTo(profile, { previousDead = false } = {}) {
     const tag = profileTag(profile.id);
     const started = Date.now();
+    // За Roblox закреплён свой сервер — его эта смена не касается. Иначе он
+    // идёт следом, а новый сервер ещё не проверен: сначала придерживаем
+    // Roblox, потом переключаем. Не удалось придержать — не переключаем.
+    const follows = Boolean(this.roblox && !this.roblox.pinned);
+    if (follows && !await this.holdRoblox()) return { ok: false, error: t('Ядро не приняло смену сервера: ') + ROBLOX_OUTBOUND };
+    let result = null;
+    try {
+      result = await this.switchInner(profile, tag, started, previousDead);
+      return result;
+    } finally {
+      // и после удачной смены, и после неудачной: в обоих случаях Roblox ждёт ответа о стране
+      if (follows && this.roblox) this.pointRoblox(result && result.ok ? tag : this.roblox.via);
+    }
+  }
+
+  async switchInner(profile, tag, started, previousDead) {
     let response;
     try {
       response = await this.clash('/proxies/proxy', {
@@ -470,7 +520,8 @@ class Core extends EventEmitter {
       (async () => {
         // Two probes with room to spare: one slow handshake over a lossy link
         // must not cost a game that still works its connection
-        for (let i = 0; i < 2; i++) {
+        // Автосмена уже убедилась, что сервер молчит, — ждать ещё раз незачем
+        for (let i = 0; i < (previousDead ? 0 : 2); i++) {
           if (!stillAway()) return;
           if (await this.probeOutbound(oldTag, 5000) != null) return;
         }
@@ -482,6 +533,149 @@ class Core extends EventEmitter {
       })().catch(() => {});
     }
     return { ok: true, ms };
+  }
+
+  /* ---------------- Roblox: пускаем только через проверенный выход ---------------- */
+
+  setRoblox(state, country = null) {
+    if (!this.roblox) return;
+    const changed = this.roblox.state !== state || this.roblox.country !== country;
+    Object.assign(this.roblox, { state, country });
+    if (changed) this.emit('roblox', { state, country });
+  }
+
+  /** Переключатель выхода Roblox. Строго по очереди: «открыть» не должно обогнать «придержать». */
+  selectRoblox(tag, allowed = () => true, selector = ROBLOX_OUTBOUND) {
+    const put = async () => {
+      if (!allowed()) return false;
+      try {
+        const r = await this.clash('/proxies/' + selector, {
+          method: 'PUT', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: tag }), signal: AbortSignal.timeout(3000)
+        });
+        return r.ok;
+      } catch {
+        return false;
+      }
+    };
+    const next = this.robloxQueue.then(put, put);
+    this.robloxQueue = next;
+    return next;
+  }
+
+  async holdRoblox() {
+    this.robloxTurn += 1;
+    clearTimeout(this.robloxTimer);
+    if (!await this.selectRoblox(ROBLOX_HOLD)) return false;
+    this.setRoblox('held');
+    return true;
+  }
+
+  /**
+   * Переводит Roblox на другой сервер: закрыть → сменить → проверить страну →
+   * открыть. Возвращает, чем кончилась первая проверка ('open', 'blocked',
+   * 'held'), или 'stale' — пока переводили, сервер сменили ещё раз.
+   * dropOld — прежний сервер мёртв или отвергнут: его соединения Roblox закрыть.
+   */
+  async pointRoblox(tag, { dropOld = false } = {}) {
+    if (!this.roblox || !tag) return 'held';
+    const held = await this.holdRoblox();
+    const run = this.run;
+    const turn = this.robloxTurn;
+    const current = () => Boolean(this.roblox) && this.run === run && this.robloxTurn === turn;
+    if (!current()) return 'stale';
+    const moved = held && await this.selectRoblox(tag, current, ROBLOX_EXIT);
+    if (!current()) return 'stale';
+    if (!moved) {
+      // Ядро не ответило. Roblox остаётся на прежнем сервере или закрыт — пробуем ещё раз
+      this.robloxTimer = setTimeout(() => { if (current()) this.pointRoblox(tag, { dropOld }); }, EXIT_RETRY_MS[0]);
+      if (this.robloxTimer.unref) this.robloxTimer.unref();
+      return 'held';
+    }
+    this.roblox.via = tag;
+    if (dropOld) await this.closeRobloxConnections();
+    return this.verifyRoblox();
+  }
+
+  /** Человек сменил сервер Roblox: переводим на лету. false — такого ключа в ядре нет, нужен перезапуск. */
+  rehomeRoblox(settings) {
+    if (this.state !== 'running' || !this.roblox || !this.keyPrints) return false;
+    const home = robloxHome(settings, new Set((settings.profiles || []).map((p) => p.id)));
+    const tag = profileTag(home.pinned ? home.id : this.profile.id);
+    if (!this.keyPrints.has(tag)) return false;
+    this.roblox.pinned = home.pinned;
+    if (this.roblox.via !== tag) this.pointRoblox(tag, { dropOld: true });
+    return true;
+  }
+
+  /** Страны, в которых наш выход видят разные базы адресов. */
+  async exitCountries() {
+    const answers = await Promise.all(EXIT_SOURCES.map(({ url }) => netfix.runCmd('curl',
+      ['-q', '-s', '--max-time', '6', '-x', 'socks5h://127.0.0.1:' + this.exitPort, url], 8000)));
+    return answers.map((a, i) => EXIT_SOURCES[i].parse(a.stdout)).filter(Boolean);
+  }
+
+  /**
+   * Проверяет страну выхода и только после этого открывает Roblox. Хоть одна
+   * база назвала Россию — Roblox остаётся закрыт и живые соединения рвутся.
+   * Никто не ответил — закрыт, пока не ответят: молчание не доказательство.
+   */
+  async verifyRoblox(attempt = 0) {
+    if (!this.roblox || !this.roblox.via) return 'held';
+    clearTimeout(this.robloxTimer);
+    const run = this.run;
+    const turn = this.robloxTurn;
+    const current = () => Boolean(this.roblox) && this.run === run && this.robloxTurn === turn && this.state === 'running';
+    const again = (ms, next) => {
+      clearTimeout(this.robloxTimer);
+      this.robloxTimer = setTimeout(() => { if (current()) this.verifyRoblox(next); }, ms);
+      if (this.robloxTimer.unref) this.robloxTimer.unref();
+    };
+    if (!current()) return 'stale';
+
+    const countries = await this.exitCountries();
+    if (!current()) return 'stale';
+    const bad = countries.find((c) => BLOCKED_COUNTRIES.has(c));
+    if (bad) {
+      const held = await this.selectRoblox(ROBLOX_HOLD, current);
+      if (!current()) return 'stale';
+      await this.closeRobloxConnections();
+      if (!current()) return 'stale';
+      if (this.roblox.state !== 'blocked') this.log(t('Roblox закрыт: адрес сервера относится к стране ') + bad);
+      this.setRoblox('blocked', bad);
+      again(held ? EXIT_RECHECK_MS : EXIT_RETRY_MS[0], 0);
+      return 'blocked';
+    }
+    if (!countries.length) {
+      // Уже открытый не закрываем: ответа нет, потому что через сервер не ходит ничего
+      again(EXIT_RETRY_MS[Math.min(attempt, EXIT_RETRY_MS.length - 1)], attempt + 1);
+      return this.roblox.state;
+    }
+    if (this.roblox.state !== 'open') {
+      // Следы прежней страны убираем до того, как Roblox выйдет в сеть. Чистка
+      // не должна держать его закрытым: не успела — доделает при следующем случае
+      if (this.beforeRobloxOpen) {
+        await Promise.race([
+          Promise.resolve().then(() => this.beforeRobloxOpen(countries)).catch((e) => this.log('[roblox] ' + e.message)),
+          new Promise((r) => setTimeout(r, CLEAN_TIMEOUT_MS))
+        ]);
+        if (!current()) return 'stale';
+      }
+      if (!await this.selectRoblox(this.roblox.via, current)) {
+        if (!current()) return 'stale';
+        again(EXIT_RETRY_MS[0], 0);
+        return 'held';
+      }
+      if (!current()) return 'stale';
+      this.log(t('Roblox открыт через VPN, страна выхода: ') + countries[0]);
+    }
+    this.setRoblox('open', countries[0]);
+    again(EXIT_RECHECK_MS, 0);
+    return 'open';
+  }
+
+  closeRobloxConnections() {
+    return this.closeConnections((c) => isRobloxConnection(c) || (c.chains || []).includes(ROBLOX_OUTBOUND));
   }
 
   /** Delay through one specific outbound, or null if it does not answer. */
@@ -509,13 +703,19 @@ class Core extends EventEmitter {
    * keep(): checked again right before closing — the user may have switched
    * back to this key meanwhile.
    */
-  async closeConnectionsOf(tag, keep = () => true) {
+  closeConnectionsOf(tag, keep = () => true) {
+    // Закреплённый Roblox живёт на своём сервере сам по себе (roblox-route.js)
+    const roblox = !this.roblox || !this.roblox.pinned;
+    return this.closeConnections((c) => Array.isArray(c.chains) && c.chains.includes(tag) &&
+      (c.chains.includes('proxy') || (roblox && c.chains.includes(ROBLOX_OUTBOUND))), keep);
+  }
+
+  async closeConnections(match, keep = () => true) {
     let list = [];
     try {
       const r = await this.clash('/connections', { signal: AbortSignal.timeout(4000) });
       if (!r.ok) return 0;
-      list = ((await r.json()).connections || []).filter((c) =>
-        Array.isArray(c.chains) && c.chains.includes(tag) && c.chains.includes('proxy'));
+      list = ((await r.json()).connections || []).filter(match);
     } catch {
       return 0;
     }
@@ -668,6 +868,21 @@ class Core extends EventEmitter {
       cfg.outbounds.filter((x) => keyTags.has(x.tag)).map((x) => [x.tag, Core.outboundPrint(x)])
     );
     this.clashSecret = settings.clashSecret || '';
+
+    // Конфиг поднимает Roblox придержанным; откроет его verifyRoblox
+    const robloxOut = cfg.outbounds.find((x) => x.tag === ROBLOX_OUTBOUND);
+    this.robloxTurn += 1;
+    clearTimeout(this.robloxTimer);
+    this.robloxLive = false;
+    this.roblox = null;
+    if (robloxOut) {
+      const home = robloxHome(settings, new Set((settings.profiles || []).concat(profile).map((p) => p.id)));
+      const tag = profileTag(home.pinned ? home.id : profile.id);
+      this.roblox = {
+        state: 'held', country: null, pinned: home.pinned,
+        via: (home.id || !home.pinned) && robloxOut.outbounds.includes(tag) ? tag : null
+      };
+    }
 
     if (this.pendingXray) {
       await this.startXray(signal);
@@ -825,6 +1040,7 @@ class Core extends EventEmitter {
     this.stats = { up: 0, down: 0, upTotal: 0, downTotal: 0, connections: 0 };
     this.startStats();
     this.setState('running');
+    this.verifyRoblox();
     this.log(
       t('Подключение за ') + ((Date.now() - began) / 1000).toFixed(1) + t(' с: ') + steps.join(' · ')
     );
@@ -875,6 +1091,8 @@ class Core extends EventEmitter {
 
   async stopProcess() {
     this.stopStats();
+    clearTimeout(this.robloxTimer);
+    this.roblox = null;
     await this.stopXray();
     await this.exitCleanup;
     const proc = this.proc;
@@ -929,16 +1147,25 @@ class Core extends EventEmitter {
         this.stats.upTotal = d.uploadTotal || 0;
         this.stats.downTotal = d.downloadTotal || 0;
         this.stats.connections = (d.connections || []).length;
+        const roblox = (d.connections || []).filter(isRobloxConnection);
+        this.robloxLive = roblox.length > 0;
+        for (const c of roblox) if (c.metadata.processPath) this.emit('roblox-process', c.metadata.processPath);
       } catch {
         /* ядро могло уйти — увидим по событию exit */
       }
     }, 5000);
 
-    this.pingTimer = setInterval(() => {
-      this.testDelay().then((delay) => {
-        if (this.run === run && this.state === 'running') this.emit('ping', { delay });
-      });
-    }, 30000);
+    let silent = 0;
+    const schedulePing = (ms) => {
+      this.pingTimer = setTimeout(async () => {
+        const delay = await this.testDelay(silent === 1 ? 3000 : 5000);
+        if (this.run !== run || this.state !== 'running') return;
+        silent = delay == null ? silent + 1 : 0;
+        this.emit('ping', { delay });
+        schedulePing(silent === 1 ? PING_CONFIRM_MS : silent || this.robloxLive ? PING_EVERY_ROBLOX_MS : PING_EVERY_MS);
+      }, ms);
+    };
+    schedulePing(PING_EVERY_MS);
     // первая проба сразу после того, как маршруты успели встать
     this.initialPing = setTimeout(() => {
       if (this.run === run && this.state === 'running') this.testDelay().then((delay) => {
@@ -987,7 +1214,7 @@ class Core extends EventEmitter {
     this.initialPing = null;
     if (this.statsTimer) clearInterval(this.statsTimer);
     this.statsTimer = null;
-    if (this.pingTimer) clearInterval(this.pingTimer);
+    if (this.pingTimer) clearTimeout(this.pingTimer);
     this.pingTimer = null;
     if (this.statsAbort) this.statsAbort.abort();
     this.statsAbort = null;

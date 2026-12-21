@@ -240,6 +240,8 @@ body.locked .statusline { color: var(--danger); }
 .sname { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .sname b { font-family: var(--head); font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sname em { font-style: normal; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sroblox { width: 18px; height: 18px; flex: 0 0 auto; border-radius: 5px; }
+.sroblox.away { opacity: .35; }
 .sping { font-family: var(--mono); font-size: 11px; font-weight: 700; color: var(--faint); font-variant-numeric: tabular-nums; flex: 0 0 auto; }
 .sping.good { color: var(--good); }
 .sping.ok { color: var(--warn); }
@@ -703,7 +705,8 @@ body.panelopen .scrim { opacity: 1; pointer-events: auto; }
 
 /* модалки */
 .modal {
-  position: absolute; inset: 0; z-index: 12;
+  /* выше полос «обновление» и «применить»: иначе они закрывают кнопки вопроса */
+  position: absolute; inset: 0; z-index: 18;
   display: none; place-items: center;
   background: rgba(0,0,0,.55);
   padding: 18px;
@@ -713,6 +716,10 @@ body.panelopen .scrim { opacity: 1; pointer-events: auto; }
 .mbox h3 { font-family: var(--display); font-weight: 500; font-size: 24px; line-height: 1.15; margin: 4px 0 8px; }
 .mbox p { font-size: 12.5px; color: var(--dim); line-height: 1.6; }
 .mbox .glabel { padding: 0; }
+.mbox .field { padding: 12px 0 6px; }
+.mbox .fine { font-size: 11px; }
+.roblox-big { display: block; width: 44px; height: 44px; margin-bottom: 10px; }
+.roblox-more[hidden], .row[hidden] { display: none; }
 .thanks { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .thheart { width: 64px; height: 60px; animation: thbeat 1.4s ease-in-out infinite; }
 @keyframes thbeat { 0%, 100% { transform: scale(1); } 18% { transform: scale(1.09); } 32% { transform: scale(1); } 46% { transform: scale(1.05); } }

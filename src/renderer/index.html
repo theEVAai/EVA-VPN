@@ -244,6 +244,16 @@
           <label class="sw"><span>Автосмена сервера<em>Сервер перестал отвечать — сразу перейти на другой из вашей подписки</em></span><input type="checkbox" data-set="autoFailover" /><i></i></label>
         </div>
 
+        <div class="glabel">// roblox</div>
+        <div class="card">
+          <label class="sw"><span>Roblox только через VPN<em>Без VPN Roblox не откроется совсем — ни игра, ни сайт, даже когда приложение закрыто. Российский адрес в Roblox не попадёт, и аккаунт не потеряет чат</em></span><input type="checkbox" id="robloxGuard" /><i></i></label>
+          <p class="note" id="robloxState" hidden></p>
+          <label class="field roblox-more"><span>Сервер для Roblox</span><select id="robloxServer" class="roblox-server"></select></label>
+          <p class="note roblox-more">Roblox всегда ходит через этот сервер, какой бы вы ни выбрали для остального. Замолчит — перейдёт на другой из подписки и потом вернётся.</p>
+          <label class="sw roblox-more"><span>Убирать следы прежней страны<em>Когда Roblox закрыт, удаляет его журналы, кэш и запомненную страну, если они не от наших серверов. Вход в аккаунт, настройки игр и Studio не трогает</em></span><input type="checkbox" data-set="robloxClean" /><i></i></label>
+          <button class="row" id="robloxCleanNow"><span class="rtext">Очистить сейчас<em id="robloxCleanInfo"></em></span></button>
+        </div>
+
         <div class="glabel">// запуск</div>
         <div class="card">
           <label class="sw"><span>Запускать вместе с Windows</span><input type="checkbox" data-set="autoStart" /><i></i></label>
@@ -468,6 +478,32 @@
         <div class="btnrow">
           <button class="ghost" id="admProxy">Обойтись прокси</button>
           <button class="primary" id="admRestart">Перезапустить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="modalRoblox">
+      <div class="mbox">
+        <div class="glabel">// защита аккаунта</div>
+        <h3>Выключить защиту Roblox?</h3>
+        <p>Roblox сможет выйти в интернет без VPN. Если он увидит российский адрес, аккаунт может потерять чат — вернуть его мы не сможем.</p>
+        <div class="btnrow">
+          <button class="ghost" id="robloxOff">Выключить</button>
+          <button class="primary" id="robloxKeep">Оставить</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal" id="modalRobloxFix">
+      <div class="mbox">
+        <img class="roblox-big" src="assets/img/roblox.png" alt="" />
+        <h3>Нужен фикс Roblox и голосового чата?</h3>
+        <p>Roblox будет ходить только через один сервер и никогда — с вашего настоящего адреса. Упадёт VPN — перейдёт на другой сервер или закроется. Следы прежней страны на компьютере уберутся сами.</p>
+        <label class="field"><span>Сервер</span><select id="robloxFixServer" class="roblox-server"></select></label>
+        <p class="fine">Регион аккаунта Roblox меняет сам и не сразу. Без фикса Roblox сможет выйти в сеть и без VPN. Изменить решение можно всегда: Настройки → Режим и защита.</p>
+        <div class="btnrow">
+          <button class="ghost" id="robloxFixNo">Не нужен</button>
+          <button class="primary" id="robloxFixYes">Включить</button>
         </div>
       </div>
     </div>

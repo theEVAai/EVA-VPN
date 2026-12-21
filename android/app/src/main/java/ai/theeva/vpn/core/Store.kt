@@ -35,6 +35,8 @@ class Store(context: Context) {
         private const val KEY_ACCOUNT_ALL_EXITS = "accountAllExits"
         private const val KEY_AUTO_UPDATE = "autoUpdate"
         private const val KEY_AUTO_CONNECT = "autoConnect"
+        private const val KEY_ROBLOX_GUARD = "robloxGuard"
+        private const val KEY_TUNNEL_WANTED = "tunnelWanted"
         private const val KEY_ALWAYS_ON_OFFERED = "alwaysOnOffered"
         private const val KEY_KEY_ID_HIDDEN = "keyIdHidden"
 
@@ -252,6 +254,17 @@ class Store(context: Context) {
     fun autoConnect(): Boolean = prefs.getBoolean(KEY_AUTO_CONNECT, true)
     fun setAutoConnect(value: Boolean) = prefs.edit().putBoolean(KEY_AUTO_CONNECT, value).apply()
 
+    /** Roblox только через VPN. Включено сразу: потерянный чат в аккаунте не вернуть. */
+    fun robloxGuard(): Boolean = prefs.getBoolean(KEY_ROBLOX_GUARD, true)
+    fun setRobloxGuard(value: Boolean) = prefs.edit().putBoolean(KEY_ROBLOX_GUARD, value).apply()
+
+    /**
+     * Был ли VPN включён. Систему, поднявшую службу после своей остановки,
+     * иначе не спросить: включать туннель или только держать Roblox закрытым.
+     */
+    fun tunnelWanted(): Boolean = prefs.getBoolean(KEY_TUNNEL_WANTED, true)
+    fun setTunnelWanted(value: Boolean) = prefs.edit().putBoolean(KEY_TUNNEL_WANTED, value).apply()
+
     /** Предложение включить «Постоянный VPN» показываем один раз, а не на каждом подключении. */
     fun alwaysOnOffered(): Boolean = prefs.getBoolean(KEY_ALWAYS_ON_OFFERED, false)
     fun setAlwaysOnOffered() = prefs.edit().putBoolean(KEY_ALWAYS_ON_OFFERED, true).apply()
@@ -314,7 +327,8 @@ class Store(context: Context) {
         dnsRemote = dnsRemote(),
         dnsDirect = dnsDirect(),
         enabledModules = enabledModules(),
-        userRules = userRules()
+        userRules = userRules(),
+        robloxGuard = robloxGuard()
     )
 
     /* ------------------------------------------------------------------ */

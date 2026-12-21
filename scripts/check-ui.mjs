@@ -46,6 +46,8 @@ const executable = packagedExe || require('electron');
 const launchArgs = packagedExe ? [] : [path.join(root, 'scripts/ui-test-host.cjs'), source, dataDir,
   path.resolve(option('--resources') || (source.endsWith('.asar') ? path.dirname(source) : root))];
 launchArgs.push('--remote-debugging-address=127.0.0.1', '--remote-debugging-port=' + port);
+// Окно проверки может оказаться под чужим: закрытое Chromium не рисует, и снимок не дождаться
+launchArgs.push('--disable-features=CalculateNativeWinOcclusion', '--disable-backgrounding-occluded-windows');
 if (packagedExe) launchArgs.push('--enable-logging=file', '--log-file=' + path.join(evidence, 'chromium.log'));
 function launch(options = {}) {
   if (!packagedExe) return spawn(executable, launchArgs, { windowsHide: true, ...options });
@@ -190,6 +192,33 @@ try {
     await waitFor(async () => (await snapshot()).activeId === profiles[1].id, 'key selected');
     await screenshot('keys');
     record('Add multiple keys, reject invalid input, render and select saved key');
+    if (!packagedExe) {
+      // Вопрос о Roblox: один раз, ответ включает защиту, закрепляет сервер и чистит следы
+      const local = path.join(dataDir, 'home', 'AppData', 'Local', 'Roblox');
+      const oldLog = path.join(local, 'logs', '0.700.0.7000000_20250101T000000Z_Player_AAAAA_last.log');
+      const studioLog = path.join(local, 'logs', '0.700.0.7000000_20250101T000000Z_Studio_AAAAA_last.log');
+      fs.mkdirSync(path.join(local, 'logs'), { recursive: true });
+      for (const file of [oldLog, studioLog]) fs.writeFileSync(file, 'log');
+      await evaluate('closeAllPanels()');
+      await waitFor(async () => await evaluate('document.getElementById("modalRobloxFix").classList.contains("show")'), 'Roblox fix question');
+      const suggested = await evaluate('document.getElementById("robloxFixServer").value');
+      assert.ok(profiles.some((p) => p.id === suggested), 'сервер уже предложен');
+      await screenshot('roblox-fix');
+      await fill('#robloxFixServer', profiles[0].id);
+      await click('#robloxFixYes');
+      await waitFor(async () => (await snapshot()).settings.robloxAsked, 'answer saved');
+      const answered = (await snapshot()).settings;
+      assert.deepEqual([answered.robloxGuard, answered.robloxClean, answered.robloxPin], [true, true, profiles[0].id]);
+      await waitFor(async () => !fs.existsSync(oldLog), 'old Player log removed');
+      assert.ok(fs.existsSync(studioLog), 'журнал Studio на месте');
+      assert.equal(await evaluate('document.querySelector(".sroblox").closest(".srvrow").dataset.key'), profiles[0].id);
+      await evaluate('switchTab("viewHome")');
+      await screenshot('roblox-server');
+      await reload();
+      await waitFor(async () => await evaluate('typeof firstPaint !== "undefined" && firstPaint === false'), 'reload after answer');
+      assert.equal(await evaluate('document.getElementById("modalRobloxFix").classList.contains("show")'), false, 'второй раз не спрашиваем');
+      record('Roblox question: pins the server, marks it in the list, cleans old logs, is asked once');
+    }
     await evaluate('closeAllPanels()');
     await click('#btnMenu');
     await click('[data-open="panelSplit"]');
@@ -225,6 +254,31 @@ try {
     await waitFor(async () => (await evaluate('document.documentElement.lang')) === 'en', 'English UI');
     await fill('[data-set="language"]', 'ru');
     await waitFor(async () => (await evaluate('document.documentElement.lang')) === 'ru', 'Russian UI');
+    // Roblox только через VPN: включено сразу, выключается только через вопрос
+    assert.equal(await evaluate('document.getElementById("robloxGuard").checked'), true);
+    await evaluate('document.querySelector("#panelSettings .pbody").scrollTop = 520');
+    await screenshot('settings-roblox');
+    if (!packagedExe) {
+      assert.equal(await evaluate('document.getElementById("robloxServer").value'), profiles[0].id);
+      await fill('#robloxServer', '');
+      await waitFor(async () => (await snapshot()).settings.robloxPin === null, 'Roblox follows the main server');
+      await fill('#robloxServer', profiles[0].id);
+      await waitFor(async () => (await snapshot()).settings.robloxPin === profiles[0].id, 'Roblox server chosen in settings');
+      assert.notEqual(await evaluate('document.getElementById("robloxCleanInfo").textContent'), 'пока ничего не удалялось');
+      record('Roblox server and cleaning are changed in settings');
+    }
+    await evaluate('document.getElementById("robloxGuard").click()');
+    await waitFor(async () => await evaluate('document.getElementById("modalRoblox").classList.contains("show")'), 'Roblox question');
+    await screenshot('roblox-question');
+    await click('#robloxKeep');
+    assert.equal((await snapshot()).settings.robloxGuard, true);
+    await evaluate('document.getElementById("robloxGuard").click()');
+    await click('#robloxOff');
+    await waitFor(async () => (await snapshot()).settings.robloxGuard === false, 'Roblox protection off');
+    assert.equal(await evaluate('document.getElementById("robloxState").hidden'), true);
+    await evaluate('document.getElementById("robloxGuard").click()');
+    await waitFor(async () => (await snapshot()).settings.robloxGuard === true, 'Roblox protection on');
+    record('Roblox protection is on by default and turns off only after a confirmation');
     await evaluate('closeAllPanels()');
     // Кабинет — вкладка внизу окна, журнал и «О программе» — пункты настроек
     for (const [opener, panel] of [['[data-open="panelLogs"]', 'panelLogs'], ['#tabAccount', 'panelAccount'], ['[data-open="panelAbout"]', 'panelAbout']]) {

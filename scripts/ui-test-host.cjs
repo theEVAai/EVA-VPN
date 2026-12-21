@@ -31,6 +31,20 @@ netfix.guardCleanup = async () => [];
 netfix.applyPriority = async () => { throw new Error('Host-wide routing is forbidden in local acceptance'); };
 netfix.enableKillSwitch = async () => { throw new Error('Host-wide firewall is forbidden in local acceptance'); };
 netfix.repairNetwork = async () => { throw new Error('Host-wide repair is forbidden in local acceptance'); };
+// Чистка следов Roblox удаляет файлы: здесь у неё своя, выдуманная папка профиля.
+// Настоящие Roblox и Studio на компьютере разработчика проверка видеть не должна.
+const home = path.join(dataDir, 'home');
+process.env.USERPROFILE = home;
+process.env.LOCALAPPDATA = path.join(home, 'AppData', 'Local');
+process.env.TEMP = process.env.TMP = path.join(home, 'Temp');
+process.env.ProgramFiles = process.env['ProgramFiles(x86)'] = path.join(home, 'Programs');
+const version = path.join(process.env.LOCALAPPDATA, 'Roblox', 'Versions', 'version-0');
+fs.mkdirSync(version, { recursive: true });
+fs.mkdirSync(process.env.TEMP, { recursive: true });
+fs.writeFileSync(path.join(version, 'RobloxPlayerBeta.exe'), '');
+const runCmd = netfix.runCmd;
+netfix.runCmd = (cmd, args, ...rest) => cmd === 'reg' || cmd === 'tasklist'
+  ? Promise.resolve({ code: 0, stdout: '', stderr: '' }) : runCmd(cmd, args, ...rest);
 const autostart = require(path.join(source, 'src/main/autostart.js'));
 autostart.isEnabled = async () => false;
 autostart.enable = autostart.disable = async () => true;

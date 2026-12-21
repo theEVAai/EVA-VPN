@@ -241,6 +241,7 @@ function render(s) {
     else if (document.activeElement !== el) el.value = s.settings[key];
   });
 
+  renderRoblox(s);
   renderKeys(s);
   renderServers(s);
   renderBlocks(s);
@@ -249,6 +250,86 @@ function render(s) {
   renderUpdate(s.update);
   if (s.justUpdated) showThanks(s.justUpdated);
   if (currentTab === 'panelAccount') renderAccount();
+}
+
+/* ------------------------------------------------------------------ */
+/* Roblox только через VPN                                             */
+/* ------------------------------------------------------------------ */
+
+/** Что сейчас с Roblox, одной строкой. Сначала то, что требует действия. */
+function robloxText(s) {
+  const r = s.roblox || {};
+  if (r.firewall === 'bypassed') return t('// брандмауэр Windows выключен — защита не держит, включите его');
+  if (r.firewall === 'none') {
+    return s.isAdmin
+      ? t('// Windows не приняла правила — подробности в журнале')
+      : t('// защита не стоит: нужны права администратора');
+  }
+  if (s.state !== 'running') return t('// VPN выключен — Roblox закрыт');
+  if (s.mode === 'proxy') return t('// в режиме прокси открывается только сайт Roblox, игра закрыта');
+  if (!r.exit) return t('// заработает после переподключения');
+  if (r.exit.state === 'blocked') return t('// у сервера российский адрес — Roblox закрыт, выберите другой сервер');
+  if (r.exit.state === 'open') return t('// открыт через VPN, страна для Roblox: ') + r.exit.country;
+  return t('// проверяю адрес сервера…');
+}
+
+function renderRoblox(s) {
+  const on = s.settings.robloxGuard !== false;
+  $('robloxGuard').checked = on;
+  $('robloxState').hidden = !on;
+  if (on) $('robloxState').textContent = robloxText(s);
+  document.querySelectorAll('.roblox-more').forEach((el) => { el.hidden = !on; });
+  $('robloxCleanNow').hidden = !on || !s.settings.robloxClean;
+  $('robloxCleanInfo').textContent = robloxCleanText(s.roblox && s.roblox.clean);
+  robloxServers($('robloxServer'), s, s.settings.robloxPin);
+  askRobloxFix(s);
+}
+
+function robloxCleanText(clean) {
+  if (clean && clean.waiting) return t('жду, пока вы закроете Roblox и Studio');
+  const last = clean && clean.last;
+  if (!last) return t('пока ничего не удалялось');
+  const at = new Date(last.at).toLocaleString(lang, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return at + ' · ' + t('журналов ') + last.logs + t(', кэшей ') + last.caches + (last.region ? t(', страна ') + last.region : '');
+}
+
+/** Список серверов для Roblox. Российские не предлагаем: с их адресом он закрыт. */
+function robloxServers(select, s, chosen) {
+  if (document.activeElement === select) return;   // человек как раз выбирает
+  const fit = s.profiles.filter((p) => splitFlag(p.name).code !== 'RU' || p.id === chosen);
+  const lost = chosen && !fit.some((p) => p.id === chosen);
+  select.innerHTML =
+    `<option value="">${t('Тот же, что для всего')}</option>` +
+    (lost ? `<option value="${esc(chosen)}">${t('Сервер удалён — выберите другой')}</option>` : '') +
+    fit.map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  select.value = chosen || '';
+}
+
+let robloxFixShown = false;
+
+/** Один раз, после «Спасибо за обновление»: у кого Roblox есть и сервер уже добавлен. */
+function askRobloxFix(s) {
+  if (robloxFixShown || s.settings.robloxAsked || s.justUpdated || !s.profiles.length) return;
+  if (!s.roblox || !s.roblox.installed || $('modalThanks').classList.contains('show')) return;
+  robloxFixShown = true;
+  const fit = s.profiles.filter((p) => splitFlag(p.name).code !== 'RU');
+  const first = fit.find((p) => p.id === s.activeId) || fit[0];
+  robloxServers($('robloxFixServer'), s, first ? first.id : null);
+  $('modalRobloxFix').classList.add('show');
+}
+
+async function answerRobloxFix(yes) {
+  const pin = $('robloxFixServer').value || null;
+  $('modalRobloxFix').classList.remove('show');
+  if (yes) {
+    await api.setSetting('robloxPin', pin);
+    await api.setSetting('robloxClean', true);
+  }
+  let next = await api.setSetting('robloxAsked', true);
+  // Защита обычно уже включена: повторное включение зря попросило бы переподключиться
+  if ((next.settings.robloxGuard !== false) !== yes) next = await api.setSetting('robloxGuard', yes);
+  render(next);
+  if (yes) toast(t('Готово. Roblox открывается только через VPN'), 'ok');
 }
 
 /* ------------------------------------------------------------------ */
@@ -762,13 +843,22 @@ function renderServers(s) {
       `<button class="primary" data-tab="panelAccount">${t('Войти')}</button></div>`;
     return;
   }
+  // Значок Roblox — у сервера, через который он ходит. Стоит на замене — у закреплённого значок бледный
+  const exit = s.roblox && s.roblox.exit;
+  const pin = s.settings.robloxPin;
+  const via = s.settings.robloxGuard === false ? null : (exit && exit.profileId) || pin || (s.settings.robloxAsked ? s.activeId : null);
+  const roblox = (p) => {
+    if (p.id !== via && (p.id !== pin || !via)) return '';
+    const hint = p.id === via ? t('Roblox ходит через этот сервер') : t('Сервер Roblox не отвечает, вернёмся на него позже');
+    return `<img class="sroblox${p.id === via ? '' : ' away'}" src="assets/img/roblox.png" alt="Roblox" title="${hint}" />`;
+  };
   const row = (p) => {
     const { flag, code, title } = splitFlag(p.name);
     const ms = pings[p.id];
     const active = p.id === s.activeId;
     return `<button class="srvrow${active ? ' active' : ''}${pendingKey === p.id ? ' pending' : ''}" data-key="${p.id}">` +
       (flag ? `<span class="sflag">${flag}</span>` : `<span class="sflag none">${esc((code[0] || title[0] || '?').toUpperCase())}</span>`) +
-      `<span class="sname"><b>${esc(title)}</b></span>` +
+      `<span class="sname"><b>${esc(title)}</b></span>` + roblox(p) +
       `<span class="sping ${pingClass(ms)}">${ms != null ? ms + t(' мс') : '—'}</span>` +
       '<span class="scheck"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.6 9.6 3.6"/></svg></span>' +
       '</button>';
@@ -1165,6 +1255,35 @@ function wire() {
     }
   });
 
+  // Выключение — через вопрос: случайное нажатие стоит человеку аккаунта
+  $('robloxGuard').addEventListener('change', async () => {
+    if ($('robloxGuard').checked) return render(await api.setSetting('robloxGuard', true));
+    $('robloxGuard').checked = true;
+    $('modalRoblox').classList.add('show');
+  });
+  $('robloxKeep').addEventListener('click', () => $('modalRoblox').classList.remove('show'));
+  $('robloxOff').addEventListener('click', async () => {
+    $('modalRoblox').classList.remove('show');
+    render(await api.setSetting('robloxGuard', false));
+  });
+  $('robloxServer').addEventListener('change', async () => {
+    const id = $('robloxServer').value || null;
+    $('robloxServer').blur();
+    render(await api.setSetting('robloxPin', id));
+  });
+  $('robloxCleanNow').addEventListener('click', async () => {
+    const res = await api.cleanRoblox();
+    render(res.state);
+    const d = res.done;
+    if (!d) toast(t('Закройте Roblox и Studio — уберу сразу после этого'), 'err');
+    else toast(d.logs || d.caches || d.region ? t('Следы прежней страны убраны') : t('Чистить нечего'), 'ok');
+  });
+  $('robloxFixYes').addEventListener('click', () => answerRobloxFix(true));
+  $('robloxFixNo').addEventListener('click', () => answerRobloxFix(false));
+  $('modalRoblox').addEventListener('click', (e) => {
+    if (e.target === $('modalRoblox')) $('modalRoblox').classList.remove('show');
+  });
+
   $('admProxy').addEventListener('click', async () => {
     $('modalAdmin').classList.remove('show');
     await api.setSetting('mode', 'proxy');
@@ -1185,6 +1304,7 @@ function wire() {
     if (e.key === 'Escape') {
       if (!$('palettePop').hidden) closePalette();
       else if ($('modalAdmin').classList.contains('show')) $('modalAdmin').classList.remove('show');
+      else if ($('modalRoblox').classList.contains('show')) $('modalRoblox').classList.remove('show');
       else if (panelStack.length) closePanel();
     }
   });
@@ -1217,7 +1337,10 @@ function wire() {
     else runUpdate();
   });
   $('btnUpdCancel').addEventListener('click', () => api.updateCancel());
-  $('thanksOk').addEventListener('click', () => $('modalThanks').classList.remove('show'));
+  $('thanksOk').addEventListener('click', () => {
+    $('modalThanks').classList.remove('show');
+    if (state) askRobloxFix(state);
+  });
 
   api.on('update', (u) => renderUpdate(u));
   api.on('state', (s) => render(s));

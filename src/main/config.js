@@ -9,6 +9,7 @@ const path = require('path');
 const { MODULES } = require('./rules');
 const { t } = require('../renderer/i18n');
 const { orderedDomains, profileTag, isCidr } = require('./domain-rules');
+const { ROBLOX_DOMAINS, ROBLOX_CIDRS, ROBLOX_PROCESS_REGEX } = require('./roblox');
 
 const TUN_IPV4 = '172.19.0.1/30';
 const TUN_IPV6 = 'fdfe:dcba:9876::1/126';
@@ -24,6 +25,31 @@ function directPort(o) {
   if (Number(o.directPort)) return Number(o.directPort);
   const next = (Number(o.mixedPort) || 2080) + 1;
   return next === Number(o.clashPort) ? next + 1 : next;
+}
+
+/** Вход, через который приложение спрашивает страну выхода (core.js, проверка для Roblox). */
+const EXIT_INBOUND = 'exit-in';
+/** Выход Roblox: селектор «придержать» / «через сервер». Переключает его core.js. */
+const ROBLOX_OUTBOUND = 'roblox';
+const ROBLOX_HOLD = 'roblox-hold';
+/** Через какой сервер спрашиваем страну: сначала проверяем его здесь, потом пускаем туда Roblox. */
+const ROBLOX_EXIT = 'roblox-exit';
+
+/**
+ * Сервер, закреплённый за Roblox: { pinned, id }.
+ *   pinned = false — не закреплён, Roblox идёт туда же, куда всё остальное;
+ *   id = null при pinned — закреплённый сервер удалён: сами на чужую страну
+ *   не перескакиваем, замену подбирает roblox-route.js.
+ * Правило человека «roblox.com через ключ» — то же закрепление, но младше.
+ */
+function robloxHome(o, ids) {
+  let id = o.robloxPin || null;
+  if (!id) {
+    const rule = orderedDomains(o.domainRules || [])
+      .find(({ domain, target }) => domain === 'roblox.com' && target.type === 'profile');
+    id = rule ? rule.target.profileId : null;
+  }
+  return { pinned: Boolean(id), id: id && ids.has(id) ? id : null };
 }
 
 /** Профиль -> outbound sing-box */
@@ -117,6 +143,8 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
       splitMode: 'off',
       splitApps: [],
       domainRules: [],
+      robloxGuard: false,
+      robloxPin: null,
       dnsRemote: 'https://1.1.1.1/dns-query',
       dnsDirect: '77.88.8.8',
       logLevel: 'info'
@@ -290,6 +318,52 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   const domainEntries = orderedDomains(o.domainRules);
   const availableProfiles = new Map(profiles.map((p) => [p.id, p]));
   availableProfiles.set(profile.id, profile);
+
+  // Roblox только через VPN (roblox.js). Правила стоят раньше всего, что
+  // умеет отправить трафик мимо туннеля: правил сайтов, списка программ,
+  // «Российские сайты мимо VPN» (часть CDN Roblox — на российских адресах) и
+  // режима «только выбранные». Своё правило человека для сайтов Roblox
+  // меняет здесь только то, через какой ключ идти; «напрямую» не действует.
+  // Сервер у Roblox свой (robloxPin) и от активного не зависит: человек
+  // переключает страну для всего остального, а Roblox видит прежнюю.
+  if (o.robloxGuard) {
+    const own = domainEntries.filter(({ domain }) =>
+      ROBLOX_DOMAINS.some((d) => domain === d || domain.endsWith('.' + d)));
+    // Ключ из правила удалён — сайт закрыт, а не уходит через другую страну (как и ниже)
+    const blocked = own.filter(({ target }) => target.type === 'block' ||
+      (target.type === 'profile' && !availableProfiles.has(target.profileId))).map(({ domain }) => domain);
+    if (blocked.length) {
+      routeRules.push({ domain_suffix: blocked, action: 'reject' });
+      dnsRules.push({ domain_suffix: blocked, action: 'predefined', rcode: 'NXDOMAIN' });
+    }
+    const home = robloxHome(o, availableProfiles).id;
+    const homeTag = home && keyTags.includes(profileTag(home)) ? profileTag(home) : activeTag;
+
+    // Заведомо закрытый порт на этом же компьютере: соединение обрывается
+    // сразу и никуда не уходит. С него селектор и стартует — Roblox откроется,
+    // только когда core.js убедится, что у сервера не российский адрес.
+    config.outbounds.push({ type: 'socks', tag: ROBLOX_HOLD, server: '127.0.0.1', server_port: 9, version: '5', connect_timeout: '1s' });
+    config.outbounds.push({
+      type: 'selector', tag: ROBLOX_OUTBOUND, outbounds: [ROBLOX_HOLD, ...keyTags], default: ROBLOX_HOLD,
+      interrupt_exist_connections: false
+    });
+    config.outbounds.push({
+      type: 'selector', tag: ROBLOX_EXIT, outbounds: keyTags.slice(), default: homeTag, interrupt_exist_connections: false
+    });
+    config.inbounds.push({ type: 'mixed', tag: EXIT_INBOUND, listen: '127.0.0.1', listen_port: Number(o.exitPort) || directPort(o) + 1 });
+    // Проверка идёт ровно тем путём, каким пойдёт Roblox
+    routeRules.splice(1, 0, { inbound: [EXIT_INBOUND], action: 'route', outbound: ROBLOX_EXIT });
+
+    routeRules.push({ process_path_regex: ROBLOX_PROCESS_REGEX.slice(), action: 'route', outbound: ROBLOX_OUTBOUND });
+    routeRules.push({ domain_suffix: ROBLOX_DOMAINS.slice(), action: 'route', outbound: ROBLOX_OUTBOUND });
+    // Игровые серверы приходят адресом, без имени
+    routeRules.push({ ip_cidr: ROBLOX_CIDRS.slice(), action: 'route', outbound: ROBLOX_OUTBOUND });
+    // Имена — тем же путём: иначе ближайший узел CDN подбирался бы для страны активного сервера
+    dnsServers.push({ ...dnsServers[0], tag: 'dns-roblox', detour: ROBLOX_OUTBOUND });
+    dnsRules.push({ process_path_regex: ROBLOX_PROCESS_REGEX.slice(), action: 'route', server: 'dns-roblox' });
+    dnsRules.push({ domain_suffix: ROBLOX_DOMAINS.slice(), action: 'route', server: 'dns-roblox' });
+  }
+
   const installedDns = new Set();
   for (const { domain, target } of domainEntries) {
     // Адрес сопоставляется по IP назначения; DNS-правило ему не нужно —
@@ -420,4 +494,7 @@ function buildConfig({ profile, profiles = [], mode, opts, paths }) {
   return config;
 }
 
-module.exports = { buildConfig, buildOutbound, TUN_IPV4, TUN_IPV6, directPort, DIRECT_INBOUND };
+module.exports = {
+  buildConfig, buildOutbound, TUN_IPV4, TUN_IPV6, directPort, DIRECT_INBOUND, EXIT_INBOUND, ROBLOX_OUTBOUND, ROBLOX_HOLD, ROBLOX_EXIT,
+  robloxHome
+};

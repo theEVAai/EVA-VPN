@@ -173,6 +173,11 @@
     <string name="settings_auto_connect">Подключаться при запуске</string>
     <string name="settings_auto_connect_hint">Открыли приложение — VPN включается сам, если разрешение уже выдано</string>
     <string name="settings_always_on_hint">Автозапуск после перезагрузки и защита от утечек — в настройках Android</string>
+    <string name="settings_roblox">Roblox только через VPN</string>
+    <string name="settings_roblox_hint">Без VPN приложение Roblox не выйдет в интернет, даже когда VPN выключен или переподключается. Для полной защиты включите в «Постоянном VPN» ещё и «Блокировать соединения без VPN»</string>
+    <string name="roblox_held">VPN выключен. Roblox закрыт, чтобы не увидел ваш настоящий адрес</string>
+    <string name="roblox_bad_country">%1$s — сервер с российским адресом. Roblox закрыт, выберите другой</string>
+    <string name="action_connect">Включить VPN</string>
     <string name="account_label">// аккаунт</string>
     <string name="account_register">РЕГИСТРАЦИЯ НА САЙТЕ</string>
     <string name="account_keys_ready">Ключи получены: %1$d</string>

@@ -1,5 +1,6 @@
 package ai.theeva.vpn
 
+import ai.theeva.vpn.bg.EvaVpnService
 import ai.theeva.vpn.core.Store
 import ai.theeva.vpn.core.Updater
 import ai.theeva.vpn.ui.EvaScreenActivity
@@ -70,6 +71,20 @@ class SettingsActivity : EvaScreenActivity() {
                 getString(R.string.settings_auto_connect_hint),
                 store.autoConnect()
             ) { store.setAutoConnect(it) }
+        )
+        connection.addView(Ui.divider(this))
+        connection.addView(
+            Ui.toggleRow(
+                this,
+                getString(R.string.settings_roblox),
+                getString(R.string.settings_roblox_hint),
+                store.robloxGuard()
+            ) { on ->
+                store.setRobloxGuard(on)
+                // Настройка живёт в конфигурации ядра: включённый VPN
+                // перезапускаем, при выключенном ставим или снимаем заглушку
+                if (Tunnel.running()) Tunnel.restart(this) else EvaVpnService.guard(this)
+            }
         )
         connection.addView(Ui.divider(this))
         connection.addView(

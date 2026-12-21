@@ -30,6 +30,16 @@ const DEFAULTS = {
     torrentDirect: false,
     trustedDirect: true,
     killSwitch: true,
+    // Roblox только через VPN (roblox.js): держится и при выключенном приложении,
+    // поэтому отдельно от killSwitch — тот снимается при отключении
+    robloxGuard: true,
+    // Сервер, закреплённый за Roblox (id ключа): регион аккаунта держится на том, что
+    // страна всегда одна (roblox-route.js). Пусто — Roblox идёт вместе со всем остальным
+    robloxPin: null,
+    // Убирать с компьютера следы прежней страны Roblox (roblox-clean.js)
+    robloxClean: false,
+    // Вопрос «нужен ли фикс Roblox» уже задан
+    robloxAsked: false,
     // Сервер подписки перестал отвечать — уйти на другой сервер той же подписки (failover.js)
     autoFailover: true,
     vpnPriority: true,

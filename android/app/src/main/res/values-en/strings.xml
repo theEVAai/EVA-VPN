@@ -167,6 +167,11 @@
     <string name="settings_auto_connect">Connect on launch</string>
     <string name="settings_auto_connect_hint">Open the app and the VPN turns on by itself, once permission is granted</string>
     <string name="settings_always_on_hint">Start after reboot and leak protection — in Android settings</string>
+    <string name="settings_roblox">Roblox only through VPN</string>
+    <string name="settings_roblox_hint">Without VPN the Roblox app has no internet, even when VPN is off or reconnecting. For full protection, also turn on “Block connections without VPN” under “Always-on VPN”</string>
+    <string name="roblox_held">VPN is off. Roblox is closed so it never sees your real address</string>
+    <string name="roblox_bad_country">%1$s has a Russian address. Roblox is closed, choose another server</string>
+    <string name="action_connect">Turn on VPN</string>
     <string name="account_label">// account</string>
     <string name="account_register">SIGN UP ON THE WEBSITE</string>
     <string name="account_keys_ready">Keys received: %1$d</string>

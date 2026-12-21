@@ -28,6 +28,7 @@ contextBridge.exposeInMainWorld('eva', {
   siteSupport: (text) => ipcRenderer.invoke('site:support', text),
   siteLinkCancel: () => ipcRenderer.invoke('site:linkCancel'),
 
+  cleanRoblox: () => ipcRenderer.invoke('roblox:clean'),
   setSetting: (key, value) => ipcRenderer.invoke('settings:set', key, value),
   repairNetwork: (deep) => ipcRenderer.invoke('net:repair', deep),
   releaseGuards: () => ipcRenderer.invoke('net:release'),

@@ -4,7 +4,9 @@ import ai.theeva.vpn.MainActivity
 import ai.theeva.vpn.R
 import ai.theeva.vpn.core.ConfigBuilder
 import ai.theeva.vpn.core.Interfaces
+import ai.theeva.vpn.core.Roblox
 import ai.theeva.vpn.core.Store
+import ai.theeva.vpn.core.Watch
 import ai.theeva.vpn.ui.Messages
 import android.app.Notification as AndroidNotification
 import android.app.NotificationChannel
@@ -19,8 +21,11 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.ConnectionOwner
@@ -40,6 +45,8 @@ import io.nekohasekai.libbox.NetworkInterfaceIterator
 import java.io.File
 import java.net.InetSocketAddress
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 import android.os.Handler
 import android.os.Looper
 import ai.theeva.vpn.core.Profile
@@ -84,6 +91,12 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
          */
         const val ACTION_RESTART = "ai.theeva.vpn.RESTART"
 
+        /** VPN выключен, но Roblox держим закрытым — см. holdRoblox. */
+        const val ACTION_GUARD = "ai.theeva.vpn.GUARD"
+
+        private const val ALIVE_EVERY_MS = 30_000L
+        private const val COUNTRY_EVERY_MS = 5 * 60_000L
+
         /** Состояние для окна: простое наблюдаемое поле без лишних зависимостей. */
         @Volatile
         var status: Status = Status.Stopped
@@ -106,6 +119,29 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
          */
         @Volatile var alwaysOn: Boolean = false
             private set
+
+        /** Стоит ли сейчас заглушка, в которую упирается Roblox при выключенном VPN. */
+        @Volatile private var holding = false
+
+        /**
+         * Привести заглушку Roblox в соответствие с настройкой, пока VPN выключен.
+         * Чужой работающий VPN не трогаем: уже выданное нам разрешение отобрало
+         * бы у него туннель без спроса.
+         */
+        fun guard(ctx: Context) {
+            if (status != Status.Stopped) return
+            if (!holding) {
+                if (!Store(ctx).robloxGuard() || Roblox.installed(ctx).isEmpty()) return
+                val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val foreign = cm.allNetworks.any {
+                    cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+                }
+                if (foreign || VpnService.prepare(ctx) != null) return
+            }
+            ContextCompat.startForegroundService(
+                ctx, Intent(ctx, EvaVpnService::class.java).setAction(ACTION_GUARD)
+            )
+        }
 
         private val listeners = mutableSetOf<(Status, String?) -> Unit>()
 
@@ -137,6 +173,16 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     @Volatile private var wantsTunnel = false
     @Volatile private var destroyed = false
 
+    /** Туннель в никуда для одного Roblox: стоит всегда, когда нет настоящего. */
+    @Volatile private var holdFd: android.os.ParcelFileDescriptor? = null
+
+    /** VPN у нас забрали — другая программа или человек в настройках телефона. Назад не отбираем. */
+    @Volatile private var revoked = false
+
+    private val watcher = Executors.newSingleThreadScheduledExecutor()
+    private var watching: ScheduledFuture<*>? = null
+    private val deadUntil = HashMap<String, Long>()
+
     /** Сети под туннелем; последняя в списке — самая свежая. */
     private val underlying = LinkedHashSet<Network>()
 
@@ -154,15 +200,19 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         when (intent?.action) {
             ACTION_STOP -> {
                 wantsTunnel = false
+                val store = Store(this)
+                store.setTunnelWanted(false)
                 worker.execute { stopTunnel() }
-                return START_NOT_STICKY
+                // Заглушка Roblox должна пережить остановку службы системой
+                return if (store.robloxGuard()) START_STICKY else START_NOT_STICKY
             }
+            ACTION_GUARD -> return startGuard()
             ACTION_RESTART -> {
                 // туннель не поднят — менять нечего: новый ключ возьмётся
                 // при следующем включении
                 if (!wantsTunnel) {
-                    stopSelf()
-                    return START_NOT_STICKY
+                    settle()
+                    return if (holdFd != null) START_STICKY else START_NOT_STICKY
                 }
                 worker.execute {
                     stopTunnel()
@@ -170,8 +220,13 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 }
             }
             else -> {
+                // Систему, поднявшую службу заново, туннель не интересует, если
+                // человек его выключил: возвращаем только заглушку
+                if (intent == null && !Store(this).tunnelWanted()) return startGuard()
                 if (wantsTunnel && (status == Status.Started || status == Status.Starting)) return START_STICKY
                 wantsTunnel = true
+                revoked = false
+                Store(this).setTunnelWanted(true)
                 createChannel()
                 try {
                     startForegroundSafely(getString(R.string.status_starting))
@@ -186,10 +241,82 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         return START_STICKY
     }
 
+    private fun startGuard(): Int {
+        if (wantsTunnel) return START_STICKY
+        revoked = false
+        createChannel()
+        try {
+            startForegroundSafely(getString(R.string.roblox_held), guardOnly = true)
+        } catch (e: Exception) {
+            Log.w(TAG, "заглушка Roblox не поднялась", e)
+        }
+        worker.execute {
+            if (!wantsTunnel) holdRoblox()
+            main.post { settle() }
+        }
+        return START_STICKY
+    }
+
+    /** Туннеля нет и не ждём: либо держим заглушку Roblox, либо служба не нужна. */
+    private fun settle() {
+        if (status != Status.Stopped || wantsTunnel) return
+        if (holdFd != null && !destroyed) {
+            startForegroundSafely(getString(R.string.roblox_held), guardOnly = true)
+            return
+        }
+        stopForegroundCompat()
+        stopSelf()
+    }
+
+    /**
+     * Заглушка: туннель, в который попадает только Roblox и из которого никто
+     * ничего не читает. Пока она стоит, у Roblox просто нет сети.
+     *
+     * Ставится ДО закрытия настоящего туннеля и снимается ПОСЛЕ открытия нового:
+     * Android заменяет один другим сразу, без промежутка «туннеля нет», в который
+     * Roblox успел бы выйти со своим адресом.
+     *
+     * От гибели всего процесса она не спасает — её держит он же. От этого есть
+     * только системное «Блокировать соединения без VPN», его приложение
+     * предлагает включить.
+     */
+    private fun holdRoblox() {
+        val apps = if (revoked || destroyed || !Store(this).robloxGuard()) emptyList() else Roblox.installed(this)
+        if (apps.isEmpty()) return releaseHold()
+        if (holdFd != null) return
+        try {
+            val builder = Builder().setSession("EVA VPN · Roblox")
+                // IPv6 не добавляем: семейство, которого в туннеле нет, Android
+                // для приложений внутри него закрывает сам
+                .addAddress("10.215.215.1", 32)
+                .addRoute("0.0.0.0", 0)
+            apps.forEach { builder.addAllowedApplication(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+            holdFd = builder.establish()
+            holding = holdFd != null
+        } catch (e: Exception) {
+            Log.e(TAG, "заглушка Roblox не встала", e)
+        }
+    }
+
+    private fun releaseHold() {
+        try {
+            holdFd?.close()
+        } catch (e: Exception) {
+            Log.w(TAG, "закрытие заглушки", e)
+        }
+        holdFd = null
+        holding = false
+    }
+
     override fun onDestroy() {
         destroyed = true
         wantsTunnel = false
-        worker.execute { stopTunnel() }
+        watcher.shutdownNow()
+        worker.execute {
+            stopTunnel()
+            releaseHold()
+        }
         worker.shutdown()
         super.onDestroy()
     }
@@ -197,6 +324,8 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     /** Человек отключил VPN из системных настроек. */
     override fun onRevoke() {
         wantsTunnel = false
+        revoked = true
+        Store(this).setTunnelWanted(false)
         worker.execute { stopTunnel() }
         super.onRevoke()
     }
@@ -207,6 +336,8 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         sessionId++
         protectFailures = 0
         setStatus(Status.Starting)
+        // Пока ядро собирается, туннеля ещё нет — Roblox ждёт за заглушкой
+        holdRoblox()
 
         try {
             val store = Store(this)
@@ -247,9 +378,11 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
             setStatus(Status.Started)
             startForegroundSafely(getString(R.string.status_connected, profile.name))
+            startWatch()
         } catch (e: Exception) {
             Log.e(TAG, "запуск не удался", e)
             wantsTunnel = false
+            Store(this).setTunnelWanted(false)
             stopTunnel(Messages.of(this, e))
         }
     }
@@ -262,14 +395,17 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     private fun buildOverrides(store: Store): OverrideOptions {
         val o = OverrideOptions()
         val apps = store.splitApps()
+        val guard = store.robloxGuard()
         if (apps.isNotEmpty()) {
             when (store.splitMode()) {
                 Store.SPLIT_INCLUDE ->
                     // себя добавляем всегда: иначе приложение не достучится
                     // до сайта за ключом, находясь снаружи собственного туннеля
-                    o.includePackage = StringArray(apps + packageName)
+                    o.includePackage = StringArray(
+                        (if (guard) Roblox.splitInclude(apps, Roblox.installed(this)) else apps) + packageName
+                    )
                 Store.SPLIT_EXCLUDE ->
-                    o.excludePackage = StringArray(apps - packageName)
+                    o.excludePackage = StringArray((if (guard) Roblox.splitExclude(apps) else apps) - packageName)
                 else -> {}
             }
         }
@@ -281,6 +417,8 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         sessionId++
         runningProfile = null
         setStatus(Status.Stopping, error)
+        // Раньше, чем закроется туннель: см. holdRoblox
+        holdRoblox()
 
         try {
             commandServer?.closeService()
@@ -304,11 +442,96 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         stopNetworkMonitor()
 
         setStatus(Status.Stopped, error)
-        main.post {
-            if (status == Status.Stopped && !wantsTunnel) {
-                stopForegroundCompat()
-                stopSelf()
+        main.post { settle() }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Сторож: страна сервера для Roblox и уход с замолчавшего сервера      */
+    /* ------------------------------------------------------------------ */
+
+    private fun startWatch() {
+        watching?.cancel(false)
+        val session = sessionId
+        val guard = Store(this).robloxGuard()
+        var countryAt = 0L
+        var aliveAt = SystemClock.elapsedRealtime() + ALIVE_EVERY_MS
+        var misses = 0
+
+        fun tick() {
+            if (destroyed || session != sessionId || status != Status.Started) return
+            var next = ALIVE_EVERY_MS
+            try {
+                // С погасшим экраном никто не играет, а проверки будят радио
+                val awake = (getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+                if (awake && guard && SystemClock.elapsedRealtime() >= countryAt) {
+                    val seen = Watch.countries()
+                    if (seen.isEmpty()) {
+                        // Нет ответа — выход остаётся, каким был: закрытый закрытым
+                        next = (3000L shl misses.coerceAtMost(4)).coerceAtMost(ALIVE_EVERY_MS)
+                        misses++
+                    } else {
+                        misses = 0
+                        countryAt = SystemClock.elapsedRealtime() + COUNTRY_EVERY_MS
+                        openRoblox(session, seen.none { it in Roblox.BLOCKED_COUNTRIES })
+                    }
+                }
+                if (awake && SystemClock.elapsedRealtime() >= aliveAt) {
+                    aliveAt = SystemClock.elapsedRealtime() + ALIVE_EVERY_MS
+                    // Один промах бывает от потери пакета, два подряд — уже сервер
+                    if (!Watch.alive() && !Watch.alive()) leaveDeadServer(session)
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "сторож", e)
             }
+            if (!watcher.isShutdown) watching = watcher.schedule(Runnable { tick() }, next, TimeUnit.MILLISECONDS)
+        }
+        if (!watcher.isShutdown) watching = watcher.schedule(Runnable { tick() }, 0, TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Открыть или закрыть выход Roblox. На том же потоке, что запуск и остановка:
+     * ответ о прежнем сервере не должен открыть уже сменившийся.
+     */
+    private fun openRoblox(session: Long, open: Boolean) {
+        worker.execute {
+            if (session != sessionId || status != Status.Started) return@execute
+            try {
+                Libbox.newStandaloneCommandClient().selectOutbound(
+                    ConfigBuilder.ROBLOX_OUTBOUND, if (open) "proxy" else ConfigBuilder.ROBLOX_HOLD
+                )
+                val name = runningProfile?.name.orEmpty()
+                startForegroundSafely(
+                    if (open) getString(R.string.status_connected, name) else getString(R.string.roblox_bad_country, name)
+                )
+            } catch (e: Exception) {
+                Log.e(TAG, "выход Roblox не переключился", e)
+                // Закрыть не вышло — рвём всё: лучше перезапуск, чем игра с чужим ей адресом
+                if (!open && wantsTunnel) {
+                    stopTunnel()
+                    startTunnel()
+                }
+            }
+        }
+    }
+
+    /** Сервер молчит: уходим на следующий, который отвечает. Roblox на это время за заглушкой. */
+    private fun leaveDeadServer(session: Long) {
+        if (underlyingNow() == null) return
+        val current = runningProfile ?: return
+        val store = Store(this)
+        val now = SystemClock.elapsedRealtime()
+        val others = Watch.candidates(store.profiles(), current.id, deadUntil, now)
+        val next = others.firstOrNull { it.type != "hysteria2" && Watch.reachable(it, ::protect) }
+            // Ни один не ответил: это наш сервер умер или интернет у телефона?
+            ?: others.firstOrNull { it.type == "hysteria2" }?.takeIf { Watch.online(::protect) }
+            ?: return
+        deadUntil[current.id] = now + Watch.DEAD_COOLDOWN_MS
+        worker.execute {
+            if (session != sessionId || !wantsTunnel || destroyed) return@execute
+            Log.w(TAG, "сервер «${current.name}» молчит, ухожу на «${next.name}»")
+            store.setActiveId(next.id)
+            stopTunnel()
+            startTunnel()
         }
     }
 
@@ -392,6 +615,7 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val pfd = builder.establish()
             ?: error(getString(R.string.error_tun_refused))
         tunFd = pfd
+        releaseHold()
         return pfd.fd
     }
 
@@ -697,6 +921,7 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 sessionId++
                 setStatus(Status.Started)
                 startForegroundSafely(getString(R.string.status_connected, profile.name))
+                startWatch()
             } catch (e: Exception) {
                 wantsTunnel = false
                 stopTunnel(Messages.of(this, e))
@@ -733,23 +958,25 @@ class EvaVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         )
     }
 
-    private fun startForegroundSafely(text: String) {
+    private fun startForegroundSafely(text: String, guardOnly: Boolean = false) {
         val open = PendingIntent.getActivity(
             this, 0,
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE
         )
-        val stop = PendingIntent.getService(
-            this, 1,
-            Intent(this, EvaVpnService::class.java).setAction(ACTION_STOP),
+        // Под заглушкой выключать нечего — предлагаем включить
+        val action = PendingIntent.getService(
+            this, if (guardOnly) 2 else 1,
+            Intent(this, EvaVpnService::class.java).setAction(if (guardOnly) ACTION_START else ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE
         )
         val notification: AndroidNotification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
-            .addAction(0, getString(R.string.action_disconnect), stop)
+            .addAction(0, getString(if (guardOnly) R.string.action_connect else R.string.action_disconnect), action)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()

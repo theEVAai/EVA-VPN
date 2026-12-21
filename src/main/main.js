@@ -10,7 +10,7 @@ const { Store } = require('./store');
 const parse = require('./parse');
 const netfix = require('./netfix');
 const { MODULES } = require('./rules');
-const { normalizeDomains } = require('./domain-rules');
+const { normalizeDomains, profileTag } = require('./domain-rules');
 const { Site, BASE: SITE_BASE } = require('./site');
 const { LogFile } = require('./logfile');
 const autostart = require('./autostart');
@@ -21,6 +21,10 @@ const { Updater } = require('./updater');
 const elevation = require('./elevation');
 const ping = require('./ping');
 const { Failover } = require('./failover');
+const { RobloxGuard } = require('./roblox');
+const { RobloxRoute } = require('./roblox-route');
+const { RobloxCleaner } = require('./roblox-clean');
+const { TUN_IPV4, TUN_IPV6 } = require('./config');
 
 const isDev = !app.isPackaged;
 const ROOT = path.join(__dirname, '..', '..');
@@ -63,6 +67,8 @@ let store = null;
 let core = null;
 let site = null;
 let updater = null;
+let robloxGuard = null;
+let robloxCleaner = null;
 let justUpdated = null;   // метка «только что обновились», гасится окном
 let adminRights = false;
 let quitting = false;
@@ -71,7 +77,7 @@ let retryTimer = null;
 let flaps = [];            // метки обрывов: ловим «поднялся и сразу упал»
 const FLAP_WINDOW = 10 * 60 * 1000;
 const FLAP_LIMIT = 3;
-const RETRY_DELAYS = [3000, 10000, 30000];
+const RETRY_DELAYS = [1000, 10000, 30000];
 let pendingRestart = false;   // настройки, которые ждут переподключения
 let configurationRevision = 0;
 let connectionRequest = 0;
@@ -213,6 +219,14 @@ function currentLang() {
   return i18n.resolve(store.settings.language, app.getLocale());
 }
 
+/** Через какой сервер и с какой страной Roblox выходит сейчас. */
+function robloxExit() {
+  if (core.state !== 'running' || !core.roblox) return null;
+  const { state, country, via, pinned } = core.roblox;
+  const server = store.profiles.find((p) => profileTag(p.id) === via);
+  return { state, country, pinned, profileId: server ? server.id : null };
+}
+
 function snapshot() {
   const t = i18n.translator(currentLang());
   return {
@@ -230,6 +244,9 @@ function snapshot() {
     stats: core.stats,
     uptime: core.startedAt ? Date.now() - core.startedAt : 0,
     guard: { killSwitch: core.killSwitchOn, priority: core.priorityApplied },
+    // firewall — держит ли Windows, exit — пускает ли Roblox ядро (core.js)
+    // clean — чистка следов прежней страны
+    roblox: Object.assign({}, robloxGuard && robloxGuard.status, { exit: robloxExit(), clean: robloxCleaner && robloxCleaner.status() }),
     pendingRestart,
     modules: MODULES.map((m) => ({
       key: m.key, action: m.action,
@@ -387,6 +404,8 @@ async function doDisconnectInner() {
   clearTimeout(retryTimer);
   note(t('Отключение по команде пользователя'));
   await core.stop();
+  // Иначе человек решит, что Roblox сломался
+  if (robloxGuard.holds()) send('toast', { text: t('Без VPN Roblox не откроется — это защита вашего аккаунта'), kind: 'ok' });
   return { ok: true };
 }
 
@@ -447,12 +466,12 @@ function invalidateConnection() {
  * выбор в списке. Не вышло — выбор возвращается к прежнему ключу: туннель на нём
  * так и остался.
  */
-async function autoSwitch(profile) {
+async function autoSwitch(profile, options) {
   if (!core.canSwitchTo(profile, coreSettings())) return false;
   const prev = store.data.activeId;
   store.setActive(profile.id);
   send('state', snapshot());
-  const res = await switchServer(profile);
+  const res = await switchServer(profile, options);
   if (!res.ok) {
     if (store.data.activeId === profile.id && prev) store.setActive(prev);
     send('state', snapshot());
@@ -462,14 +481,14 @@ async function autoSwitch(profile) {
   return true;
 }
 
-function switchServer(profile) {
+function switchServer(profile, options) {
   const request = connectionRequest;
   return serialize(t('смена сервера'), async () => {
     if (request !== connectionRequest || !intended || quitting) return { ok: false, cancelled: true };
     if (!core.canSwitchTo(profile, coreSettings())) {
       return { ok: false, error: t('ключа нет в работающем ядре') };
     }
-    const res = await core.switchTo(profile);
+    const res = await core.switchTo(profile, options);
     // A failed switch leaves the old server in place: a self-test already
     // running for it stays valid, so the generation moves only on success
     if (!res.ok) return res;
@@ -518,7 +537,10 @@ function doRepair(deep) {
   flaps = [];
   return serialize(t('восстановление сети'), async () => {
     await core.stop();
-    return netfix.repairNetwork({ deep, coreExe: paths.coreExe, configFile: core.configPath() });
+    const report = await netfix.repairNetwork({ deep, coreExe: paths.coreExe, configFile: core.configPath() });
+    // Защиту Roblox ремонт сети не снимает: у неё своя группа правил и свой выключатель
+    await robloxGuard.sync({ force: true });
+    return report;
   });
 }
 
@@ -959,6 +981,15 @@ function registerIpc() {
       }
     }
 
+    // Правила Windows меняются сразу; правила ядра — вместе с остальными, по кнопке
+    if (key === 'robloxGuard') {
+      if (!value) note(t('Защита Roblox выключена пользователем'));
+      await robloxGuard.setEnabled(Boolean(value));
+    }
+    // Сервер Roblox меняется в работающем ядре; остальные соединения этого не замечают
+    if (key === 'robloxPin' && running && store.settings.robloxGuard !== false && !core.rehomeRoblox(coreSettings())) markRoutingChanged();
+    if (key === 'robloxClean') robloxCleaner.clean();
+
     if (running && core.mode === 'tun' && key === 'vpnPriority') {
       if (value) {
         await netfix.applyPriority(netfix.tunAlias());
@@ -981,10 +1012,15 @@ function registerIpc() {
       'blockIpv6', 'tunStack', 'allowLan', 'mixedPort', 'dnsRemote', 'dnsDirect', 'connectTimeout',
       'blockTrackers', 'ruDirect', 'kodikDirect', 'deadlockDirect', 'cs2Direct', 'dotaDirect',
       'torrentDirect', 'trustedDirect',
-      'splitMode', 'splitApps', 'coreMode'
+      'splitMode', 'splitApps', 'coreMode', 'robloxGuard'
     ];
     if (configKeys.includes(key)) markRoutingChanged();
     return snapshot();
+  });
+
+  ipcMain.handle('roblox:clean', async () => {
+    const done = await robloxCleaner.clean();
+    return { done, state: snapshot() };
   });
 
   ipcMain.handle('update:state', () => updater.snapshot());
@@ -1221,6 +1257,30 @@ if (!instanceLock) {
     // Проверка ядра — три круга до сервера, в окне — один (ping.js)
     core.on('ping', (p) => send('ping', { delay: ping.fromUrlTest(p.delay) }));
     core.on('log', (l) => send('log', l));
+    core.on('roblox', (r) => {
+      send('state', snapshot());
+      // Закреплённому серверу замену подберёт roblox-route.js — просить об этом человека рано
+      if (r.state === 'blocked' && !(core.roblox.pinned && store.settings.autoFailover !== false)) {
+        send('toast', { text: t('Roblox закрыт: у этого сервера российский адрес. Выберите другой сервер'), kind: 'err' });
+      }
+    });
+    core.on('roblox-process', (exe) => robloxGuard.noticeProcess(exe));
+
+    robloxGuard = new RobloxGuard({ tunV4: TUN_IPV4.split('/')[0], tunV6: TUN_IPV6.split('/')[0], log: note });
+    robloxCleaner = new RobloxCleaner({
+      file: path.join(paths.userData, 'roblox-clean.json'),
+      enabled: () => store.settings.robloxGuard !== false && store.settings.robloxClean === true,
+      log: note
+    });
+    robloxCleaner.on('status', () => send('state', snapshot()));
+    core.beforeRobloxOpen = (countries) => robloxCleaner.clean(countries);
+    robloxGuard.on('status', (status) => {
+      robloxCleaner.protect(status.firewall === 'ok');
+      send('state', snapshot());
+      if (status.firewall === 'bypassed') {
+        send('toast', { text: t('Брандмауэр Windows выключен — Roblox без VPN не удержать. Включите брандмауэр'), kind: 'err' });
+      }
+    });
 
     // Автосмена сервера при сбое — только между серверами подписки кабинета (failover.js)
     const failover = new Failover({
@@ -1235,6 +1295,17 @@ if (!instanceLock) {
       log: note,
       notify: (from, to) => send('toast', { text: t('Сервер ') + from.name + t(' перестал отвечать — переключил на ') + to.name, kind: 'ok' })
     });
+    // То же для Roblox: у него свой сервер, и он может не совпадать с активным
+    const robloxRoute = new RobloxRoute({
+      core,
+      candidates: () => failover.candidates(),
+      profiles: () => store.profiles,
+      home: () => store.profiles.find((p) => p.id === store.settings.robloxPin) || null,
+      enabled: () => failover.enabled(),
+      log: note,
+      notify: (to) => send('toast', { text: t('Сервер Roblox не отвечает — перевёл Roblox на ') + to.name, kind: 'ok' })
+    });
+    core.on('state', (s) => { if (s.state === 'running') robloxRoute.start(); else robloxRoute.stop(); });
     core.on('ping', (p) => { failover.onPing(p.delay).catch((e) => note('[автосмена] ' + e.message)); });
 
     adminRights = await netfix.isAdmin();
@@ -1244,6 +1315,11 @@ if (!instanceLock) {
       if (await relaunchAsAdmin(false)) return;
       declinedElevation = true;
     }
+
+    // Защита Roblox — раньше, чем ниже снимется killswitch прошлого запуска:
+    // у обновившихся её правил ещё нет, и между ними была бы щель
+    const robloxReady = robloxGuard.start({ enabled: store.settings.robloxGuard !== false, admin: adminRights });
+    if (adminRights && fs.existsSync(netfix.GUARD_FILE)) await robloxReady;
 
     // если прошлый запуск завершился аварийно — снимаем оставшиеся блокировки
     const leftovers = adminRights ? await netfix.guardCleanup() : [];

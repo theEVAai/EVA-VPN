@@ -112,6 +112,7 @@ class MainActivity : AppCompatActivity() {
         if (!startupDone) {
             startupDone = true
             if (store.autoConnect()) autoConnect()
+            if (!Tunnel.running()) EvaVpnService.guard(this)
             syncAccount()
         }
     }

@@ -44,8 +44,10 @@ Var evaRequestedInstallDir
 
   ${ifNot} ${isUpdated}
 
+  ; Правила «Roblox только через VPN» постоянные: переживают выход и обновление,
+  ; поэтому при настоящем удалении убрать их можем только мы.
   DetailPrint "Снимаем killswitch..."
-  nsExec::Exec "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Remove-NetFirewallRule -Group 'EVA VPN' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -DefaultOutboundAction Allow -ErrorAction SilentlyContinue$\""
+  nsExec::Exec "powershell -NoProfile -ExecutionPolicy Bypass -Command $\"Remove-NetFirewallRule -Group 'EVA VPN' -ErrorAction SilentlyContinue; Remove-NetFirewallRule -Group 'EVA VPN Roblox' -ErrorAction SilentlyContinue; Set-NetFirewallProfile -All -DefaultOutboundAction Allow -ErrorAction SilentlyContinue$\""
 
   ; При обновлении старая версия удаляется своим же деинсталлятором.
   ; Снимать задачу автозапуска тогда нельзя: человек включал автозапуск,
