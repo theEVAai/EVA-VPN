@@ -197,6 +197,15 @@ function listDir(dir) {
   try { return fs.readdirSync(dir, { withFileTypes: true }); } catch { return []; }
 }
 
+/**
+ * Настоящий путь: без коротких имён (RUNNER~1) и папок-ссылок. Правило
+ * с коротким именем Windows не принимает, а Roblox, перенесённый ссылкой на
+ * другой диск, работает оттуда, а не из места, где лежит ссылка.
+ */
+function realPath(file) {
+  try { return fs.realpathSync.native(file); } catch { return file; }
+}
+
 /** Программы Roblox в папке установки; пустая папка версии даёт имена наперёд. */
 function scanExes(dir, depth = 3, out = new Set()) {
   const entries = listDir(dir);
@@ -206,6 +215,7 @@ function scanExes(dir, depth = 3, out = new Set()) {
   for (const entry of entries) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) { if (depth > 0) scanExes(full, depth - 1, out); }
+    else if (entry.isSymbolicLink()) { if (depth > 0) scanExes(realPath(full), depth - 1, out); }
     else if (EXE_NAME.test(entry.name)) out.add(full);
   }
   return out;
@@ -237,7 +247,8 @@ async function installRoots() {
     roots.add(VERSION_DIR.test(path.basename(dir)) ? path.dirname(path.dirname(dir)) : dir);
   }
   // Корень диска или Program Files целиком обходить незачем
-  return [...roots].filter((dir) => path.dirname(dir) !== dir && !/\\Program Files( \(x86\))?$/i.test(dir) && fs.existsSync(dir));
+  return [...new Set([...roots].filter((dir) => fs.existsSync(dir)).map(realPath))]
+    .filter((dir) => path.dirname(dir) !== dir && !/\\Program Files( \(x86\))?$/i.test(dir));
 }
 
 /** Адреса обычных сетевых карт — с них и пробуем «утечь». */
@@ -329,8 +340,10 @@ class RobloxGuard extends EventEmitter {
 
   /** Программа Roblox, которую ядро увидело в работе: её путь мог быть нам неизвестен. */
   noticeProcess(exe) {
-    if (!this.enabled || !exe || !EXE_NAME.test(path.basename(exe)) || this.seen.has(exe)) return;
-    this.seen.add(exe);
+    if (!this.enabled || !exe || !EXE_NAME.test(path.basename(exe))) return;
+    const real = realPath(exe);
+    if (this.seen.has(real)) return;
+    this.seen.add(real);
     this.sync();
   }
 

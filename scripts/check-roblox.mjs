@@ -93,6 +93,14 @@ await check('новая папка версии закрывается до то
   const found = [...roblox.scanExes(path.join(tmp, 'Bloxstrap'))].map((f) => path.relative(versions, f));
   assert.ok(found.includes('version-new\\RobloxPlayerBeta.exe'));
   assert.deepEqual(found.filter((f) => f.startsWith('version-old')), ['version-old\\RobloxPlayerBeta.exe']);
+
+  // Игру перенесли на другой диск ссылкой: правило нужно на настоящее место
+  const moved = path.join(tmp, 'other-disk');
+  fs.mkdirSync(path.join(moved, 'version-1'), { recursive: true });
+  fs.writeFileSync(path.join(moved, 'version-1', 'RobloxPlayerBeta.exe'), '');
+  fs.mkdirSync(path.join(tmp, 'Roblox'));
+  fs.symlinkSync(moved, path.join(tmp, 'Roblox', 'Versions'), 'junction');
+  assert.deepEqual([...roblox.scanExes(path.join(tmp, 'Roblox'))], [path.join(fs.realpathSync.native(moved), 'version-1', 'RobloxPlayerBeta.exe')]);
 });
 
 await check('без защиты конфиг прежний', () => {
