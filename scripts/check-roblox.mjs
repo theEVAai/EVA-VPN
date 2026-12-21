@@ -101,7 +101,7 @@ await check('без защиты конфиг прежний', () => {
   assert.ok(!JSON.stringify(cfg).includes('roblox'));
 });
 
-const fixture = await createNetworkFixture(CORE);
+const fixture = await createNetworkFixture(CORE, { online: false });
 const keys = fixture.links.map((link, i) => ({ ...parseLink(link), id: 'key-' + i }));
 const mixedPort = await freePort();
 const core = new Core({ coreExe: CORE, srss: SRSS, userData: tmp });

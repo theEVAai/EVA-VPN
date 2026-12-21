@@ -23,23 +23,13 @@ jobs:
         run: node scripts/fetch-core.mjs
 
       - name: Проверка генерации конфига ядром
-        run: |
-          node scripts/check-syntax.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-elevation.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-config.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-roblox.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node scripts/check-network.mjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: node scripts/ci-run.mjs check-syntax check-elevation check-config check-roblox check-network
 
       - name: Roblox только через VPN — на настоящем брандмауэре
         shell: pwsh
         run: |
           Set-NetFirewallProfile -All -Enabled True
-          node scripts/check-roblox-firewall.mjs
+          node scripts/ci-run.mjs check-roblox-firewall
 
       - uses: actions/cache/restore@v4
         id: windows-package

@@ -18,7 +18,8 @@ export const freePort = () => new Promise((resolve, reject) => {
 });
 
 // Real VLESS endpoints and HTTP traffic, all on loopback, without customer keys.
-export async function createNetworkFixture(coreExe) {
+// online: false — «серверы» и на CI отвечают сами, ничего не выпуская в интернет
+export async function createNetworkFixture(coreExe, { online = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'eva-network-'));
   const origin = http.createServer((request, response) => {
     response.setHeader('Connection', 'close');
@@ -38,7 +39,7 @@ export async function createNetworkFixture(coreExe) {
   // A remote VPN server reaches the internet outside the client's TUN. On a
   // disposable GitHub Windows VM, pin this local server's public traffic to
   // the VM's original interface to model that correctly (never on a user PC).
-  const internet = process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_OS === 'Windows';
+  const internet = online && process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_OS === 'Windows';
   if (internet) {
     const alias = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       "Get-NetRoute -DestinationPrefix '0.0.0.0/0' | Sort-Object RouteMetric | Select-Object -First 1 -ExpandProperty InterfaceAlias"],
