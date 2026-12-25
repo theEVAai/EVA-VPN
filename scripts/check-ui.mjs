@@ -394,8 +394,10 @@ try {
     await click('#startupReload');
     await waitFor(async () => await evaluate('typeof firstPaint !== "undefined" && firstPaint === false && document.getElementById("startupError").hidden'), 'startup recovery');
     record('An injected renderer load failure shows the correct version and recovers with Reload');
-    await evaluate('window.eva.quit()');
-    await Promise.race([new Promise((resolve) => child.once('exit', resolve)), delay(launcherWaitMs)]);
+    // Приложение закрывается за миллисекунды и ответить может не успеть: судим по коду выхода
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    evaluate('window.eva.quit()').catch(() => {});
+    await Promise.race([exited, delay(launcherWaitMs)]);
     assert.equal(child.exitCode, 0, 'Application must quit cleanly');
     record('Explicit exit shuts the application down cleanly');
   }
