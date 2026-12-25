@@ -70,6 +70,8 @@ export async function createNetworkFixture(coreExe, { online = true } = {}) {
     links: names.map((name, i) => `vless://${uuid}@127.0.0.1:${ports[i]}?security=none&type=tcp#${name}`),
     originPort,
     counts() { return names.map((name) => output.split(`inbound/vless[${name}]`).length - 1); },
+    // Только наши пробные запросы: замеры задержки ходят через все серверы и счёт counts() тоже растят
+    served() { return names.map((name) => output.split('\n').filter((line) => line.includes(`inbound/vless[${name}]`) && line.includes(`connection to 127.0.0.1:${originPort}`)).length); },
     output: () => output,
     request(proxyPort, domain = 'active.example.test') {
       return new Promise((resolve, reject) => {

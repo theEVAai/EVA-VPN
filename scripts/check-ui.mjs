@@ -312,11 +312,15 @@ try {
     for (const index of [0, 2, 1]) {
       await click('#btnMenu');
       await click('[data-open="panelKeys"]');
-      const before = fixture.counts();
+      const before = fixture.served();
       await click(`.keycard[data-id="${profiles[index].id}"]`);
       await waitFor(async () => { const state = await snapshot(); return state.state === 'running' && state.activeId === profiles[index].id; }, 'real UI key switch');
-      assert.equal((await fixture.request(proxyPort)).status, 200);
-      assert.ok(fixture.counts()[index] > before[index]);
+      // Сервер отмечен в списке сразу, а ядро меняет его десятки миллисекунд спустя:
+      // первые запросы ещё идут через прежний
+      await waitFor(async () => {
+        assert.equal((await fixture.request(proxyPort)).status, 200);
+        return fixture.served()[index] > before[index];
+      }, 'traffic reaches the selected server');
       await evaluate('closeAllPanels()');
     }
     // Rapid selections exercise the real main-process queue, rather than only Core.start.
